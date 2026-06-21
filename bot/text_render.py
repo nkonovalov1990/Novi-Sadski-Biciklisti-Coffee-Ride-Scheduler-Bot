@@ -58,7 +58,7 @@ def render_morning_text(days: list[DayForecast], lang: str = "en") -> str:
         name = weekdays[day.day.weekday()]
         temp = f"{m.temp:+d}".rjust(3) + "°C"   # align the numeric part
         lines.append(
-            f"{name} {_emoji(m.icon)} {temp} 💧{_mm(m.precip_mm)}{u_mm} 💨{m.gust_ms}{u_ms}"
+            f"{name} {_emoji(m.icon)} {temp} 💧{_mm(m.precip_mm)}{u_mm} 💨{m.gust_ms}{u_ms}"
         )
     body = html.escape("\n".join(lines))
     return f"<b>{html.escape(title)}</b>\n<pre>{body}</pre>"
