@@ -82,10 +82,15 @@ def close_due_polls(cfg: Config, tg: TelegramClient, store: Store, now: datetime
 
 
 def scheduled_pass(cfg: Config, tg: TelegramClient, store: Store, now: datetime) -> None:
-    """Close due polls, and post once/week when the local time matches the schedule."""
+    """Close due polls, and post once/week on the scheduled day at/after the hour.
+
+    Condition: weekday == POST_WEEKDAY and hour >= POST_HOUR. The once-per-week
+    dedup means it fires only once even though several hourly checks may match
+    (and it can catch up later that day if the bot was down at the exact hour).
+    """
     close_due_polls(cfg, tg, store, now)
 
-    if now.weekday() == cfg.post_weekday and now.hour == cfg.post_hour:
+    if now.weekday() == cfg.post_weekday and now.hour >= cfg.post_hour:
         week_key = now.strftime("%G-W%V")
         if store.has_post(week_key):
             return
@@ -167,7 +172,7 @@ def run_serve(cfg: Config) -> None:
     log.info("Bot is up. Listening for commands + watching schedule "
              "(post weekday=%d hour=%d %s)…", cfg.post_weekday, cfg.post_hour, cfg.timezone)
     offset: int | None = None
-    last_minute = None
+    last_hour = None
     while True:
         try:
             updates = tg.get_updates(offset, timeout=30)
@@ -179,11 +184,11 @@ def run_serve(cfg: Config) -> None:
             offset = upd["update_id"] + 1
             _handle_update(cfg, tg, store, tz, upd)
 
-        # run the scheduled pass at most once per minute
+        # run the scheduled pass at most once per hour (also once right at startup)
         now = datetime.now(tz)
-        minute = now.replace(second=0, microsecond=0)
-        if minute != last_minute:
-            last_minute = minute
+        hour = now.replace(minute=0, second=0, microsecond=0)
+        if hour != last_hour:
+            last_hour = hour
             try:
                 scheduled_pass(cfg, tg, store, now)
             except Exception:

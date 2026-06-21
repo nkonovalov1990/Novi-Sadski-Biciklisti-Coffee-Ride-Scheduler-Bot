@@ -75,9 +75,12 @@ oddly, the plain `<pre>` text view (`/weather`) is the safe default.
 The bot runs as **one always-on process** (`python -m bot serve`) that does two things at once:
 
 - **Listens for commands** in chat (`/forecast`, `/weather`, `/poll`, …) and replies instantly.
-- **Watches the schedule**: once a minute it checks the local (`TIMEZONE`) time and posts the
-  weekly forecast + poll when it matches `POST_WEEKDAY` + `POST_HOUR` (once per ISO week, dedup
-  via the state DB), and closes any poll older than `POLL_OPEN_HOURS`.
+- **Watches the schedule**: once an hour it checks the local (`TIMEZONE`) time and posts the
+  weekly forecast + poll when `weekday == POST_WEEKDAY` and `hour >= POST_HOUR` (once per ISO
+  week, dedup via the state DB), and closes any poll older than `POLL_OPEN_HOURS`.
+
+The `hour >= POST_HOUR` condition (rather than `== `) means that if the bot was down at the
+exact hour, it still catches up later the same day — the weekly dedup guarantees a single post.
 
 Because the bot keeps its own clock in `TIMEZONE`, the schedule is **DST-safe** — "Monday 09:00
 Belgrade" stays correct year-round. Change it any time via the `POST_WEEKDAY` / `POST_HOUR` env
