@@ -1,0 +1,4 @@
+# Install the DejaVu fonts so Pillow can render text on Railway's Debian image.
+# Path used by bot/render.py: /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf
+[phases.setup]
+aptPkgs = ["fonts-dejavu-core"]

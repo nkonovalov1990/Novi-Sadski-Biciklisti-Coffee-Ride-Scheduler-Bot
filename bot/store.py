@@ -1,0 +1,76 @@
+"""Tiny SQLite state: weekly-post dedup + open polls awaiting their 24h close.
+
+On Railway, mount a Volume at DATA_DIR so this state survives between cron runs.
+If the path is ephemeral the bot still posts; only dedup and auto-close degrade.
+"""
+from __future__ import annotations
+
+import os
+import sqlite3
+from contextlib import closing
+from datetime import datetime
+
+
+class Store:
+    def __init__(self, data_dir: str):
+        os.makedirs(data_dir, exist_ok=True)
+        self.path = os.path.join(data_dir, "state.db")
+        self._init()
+
+    def _conn(self):
+        return sqlite3.connect(self.path)
+
+    def _init(self):
+        with closing(self._conn()) as c:
+            c.executescript(
+                """
+                CREATE TABLE IF NOT EXISTS posts (
+                    week_key  TEXT PRIMARY KEY,
+                    posted_at TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS polls (
+                    message_id INTEGER PRIMARY KEY,
+                    created_at TEXT NOT NULL,
+                    closed     INTEGER NOT NULL DEFAULT 0
+                );
+                """
+            )
+            c.commit()
+
+    # ---- weekly post dedup ----
+    def has_post(self, week_key: str) -> bool:
+        with closing(self._conn()) as c:
+            row = c.execute(
+                "SELECT 1 FROM posts WHERE week_key = ?", (week_key,)
+            ).fetchone()
+            return row is not None
+
+    def mark_post(self, week_key: str, when: datetime) -> None:
+        with closing(self._conn()) as c:
+            c.execute(
+                "INSERT OR REPLACE INTO posts (week_key, posted_at) VALUES (?, ?)",
+                (week_key, when.isoformat()),
+            )
+            c.commit()
+
+    # ---- polls ----
+    def add_poll(self, message_id: int, created_at: datetime) -> None:
+        with closing(self._conn()) as c:
+            c.execute(
+                "INSERT OR REPLACE INTO polls (message_id, created_at, closed) "
+                "VALUES (?, ?, 0)",
+                (message_id, created_at.isoformat()),
+            )
+            c.commit()
+
+    def open_polls(self) -> list[tuple[int, datetime]]:
+        with closing(self._conn()) as c:
+            rows = c.execute(
+                "SELECT message_id, created_at FROM polls WHERE closed = 0"
+            ).fetchall()
+        return [(mid, datetime.fromisoformat(ts)) for mid, ts in rows]
+
+    def mark_poll_closed(self, message_id: int) -> None:
+        with closing(self._conn()) as c:
+            c.execute("UPDATE polls SET closed = 1 WHERE message_id = ?", (message_id,))
+            c.commit()

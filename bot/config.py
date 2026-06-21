@@ -1,0 +1,52 @@
+"""Environment-driven configuration."""
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass
+
+
+def _get(name: str, default: str | None = None, required: bool = False) -> str:
+    val = os.environ.get(name, default)
+    if required and not val:
+        raise RuntimeError(f"Missing required environment variable: {name}")
+    return val  # type: ignore[return-value]
+
+
+@dataclass(frozen=True)
+class Config:
+    bot_token: str
+    chat_id: str
+    latitude: float
+    longitude: float
+    city_name: str
+    timezone: str
+    post_weekday: int      # 0=Mon .. 6=Sun
+    post_hour: int         # 0..23
+    poll_question: str
+    poll_lang: str
+    poll_options: list[str]
+    poll_open_hours: int
+    image_lang: str
+    data_dir: str
+
+    @classmethod
+    def from_env(cls) -> "Config":
+        return cls(
+            bot_token=_get("TELEGRAM_BOT_TOKEN", required=True),
+            chat_id=_get("TELEGRAM_CHAT_ID", required=True),
+            latitude=float(_get("LATITUDE", "45.2671")),
+            longitude=float(_get("LONGITUDE", "19.8335")),
+            city_name=_get("CITY_NAME", "Novi Sad"),
+            timezone=_get("TIMEZONE", "Europe/Belgrade"),
+            post_weekday=int(_get("POST_WEEKDAY", "0")),
+            post_hour=int(_get("POST_HOUR", "9")),
+            poll_question=_get(
+                "POLL_QUESTION",
+                "Когда кафа? Можно выбрать несколько вариантов",
+            ),
+            poll_lang=_get("POLL_LANG", "ru").lower(),
+            poll_options=[o.strip() for o in _get("POLL_OPTIONS", "").split(",") if o.strip()],
+            poll_open_hours=int(_get("POLL_OPEN_HOURS", "24")),
+            image_lang=_get("IMAGE_LANG", "en").lower(),
+            data_dir=_get("DATA_DIR", "./data"),
+        )

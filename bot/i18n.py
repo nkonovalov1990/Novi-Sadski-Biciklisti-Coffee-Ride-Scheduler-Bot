@@ -1,0 +1,53 @@
+"""Localized strings for the image labels and poll options."""
+from __future__ import annotations
+
+# Weekday names indexed by Python's weekday() (0=Mon .. 6=Sun)
+WEEKDAYS = {
+    "en": ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"],
+    "ru": ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"],
+    "sr": ["Pon", "Uto", "Sre", "Čet", "Pet", "Sub", "Ned"],
+}
+
+# Month names indexed by month number (1..12); index 0 unused
+MONTHS = {
+    "en": ["", "Jan", "Feb", "Mar", "Apr", "May", "Jun",
+           "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"],
+    "ru": ["", "янв", "фев", "мар", "апр", "май", "июн",
+           "июл", "авг", "сен", "окт", "ноя", "дек"],
+    "sr": ["", "jan", "feb", "mar", "apr", "maj", "jun",
+           "jul", "avg", "sep", "okt", "nov", "dec"],
+}
+
+DAYPARTS = {
+    "en": ["Night", "Morning", "Day", "Evening"],
+    "ru": ["Ночь", "Утро", "День", "Вечер"],
+    "sr": ["Noć", "Jutro", "Dan", "Veče"],
+}
+
+LABELS = {
+    "en": {
+        "title": "Weather in {city} — 7 days",
+        "temp": "Temperature, °C",
+        "wind": "Wind gusts, m/s",
+        "precip": "Precipitation, mm",
+        "source": "Source: Open-Meteo",
+    },
+    "ru": {
+        "title": "Погода в {city} на 7 дней",
+        "temp": "Температура, °C",
+        "wind": "Порывы ветра, м/с",
+        "precip": "Осадки, мм",
+        "source": "Источник: Open-Meteo",
+    },
+    "sr": {
+        "title": "Vreme u {city} — 7 dana",
+        "temp": "Temperatura, °C",
+        "wind": "Udari vetra, m/s",
+        "precip": "Padavine, mm",
+        "source": "Izvor: Open-Meteo",
+    },
+}
+
+
+def lang_or_default(lang: str) -> str:
+    return lang if lang in LABELS else "en"
