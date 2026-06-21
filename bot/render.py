@@ -1,4 +1,9 @@
-"""Render the 7-day forecast into a PNG (bytes), mimicking the reference layout."""
+"""Render the 7-day forecast into a PNG (bytes).
+
+Layout: one row per day (top = first forecast day), four columns for the
+dayparts (Night / Morning / Day / Evening). Each cell shows the icon,
+temperature, precipitation (mm) and wind gusts (m/s).
+"""
 from __future__ import annotations
 
 import io
@@ -7,7 +12,7 @@ import os
 from PIL import Image, ImageDraw, ImageFont
 
 from . import i18n
-from .icons import draw_icon
+from .icons import draw_droplet, draw_icon, draw_wind
 from .weather import DayForecast
 
 # ---- palette ----
@@ -15,24 +20,22 @@ BG = (255, 255, 255)
 INK = (33, 41, 54)
 MUTED = (120, 130, 144)
 GRID = (232, 236, 241)
-COL_ALT = (248, 250, 252)
+ROW_ALT = (248, 250, 252)
 HEADER_BG = (244, 247, 250)
-PRECIP_BG = (224, 240, 252)
+WEEKEND_BG = (252, 248, 244)
 PRECIP_INK = (40, 110, 180)
+WIND_INK = (90, 100, 114)
 
 # ---- layout (px) ----
 MARGIN = 28
-LEFT_W = 150
-COL_W = 74            # per daypart
-DAY_W = COL_W * 4
-TITLE_H = 56
-DAYHEAD_H = 46
-PARTLABEL_H = 34
-ICON_H = 84
-TEMP_H = 64
-WIND_H = 50
-PRECIP_H = 50
-FOOTER_H = 30
+LEFT_W = 140          # day-label column
+CELL_W = 152          # per daypart
+CELL_H = 134          # per day
+N_PARTS = 4
+TITLE_H = 54
+LEGEND_H = 32
+HEAD_H = 40           # daypart column headers
+FOOTER_H = 28
 
 _FONT_CANDIDATES_REGULAR = [
     "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
@@ -59,7 +62,7 @@ def _load_font(size: int, bold: bool = False) -> ImageFont.FreeTypeFont:
 
 
 def _temp_color(t: int) -> tuple[int, int, int]:
-    """Cold -> warm background tint for a temperature cell."""
+    """Cold -> warm background tint for a temperature pill."""
     stops = [
         (-10, (180, 205, 235)),
         (0, (200, 225, 245)),
@@ -80,27 +83,40 @@ def _temp_color(t: int) -> tuple[int, int, int]:
     return stops[-1][1]
 
 
-def _center_text(draw, cx, cy, text, font, fill):
-    l, t, r, b = draw.textbbox((0, 0), text, font=font)
-    draw.text((cx - (r - l) / 2, cy - (b - t) / 2 - t), text, font=font, fill=fill)
+def _fmt_mm(v: float) -> str:
+    s = f"{v:.1f}"
+    return s[:-2] if s.endswith(".0") else s
+
+
+def _stat(d, cx, cy, kind, text, font, color, glyph_color):
+    """Draw a small glyph + value, horizontally centered on cx."""
+    tw = d.textlength(text, font=font)
+    gw, gap = 16, 6
+    left = cx - (gw + gap + tw) / 2
+    gcx = left + gw / 2
+    if kind == "drop":
+        draw_droplet(d, gcx, cy, 15, color=glyph_color)
+    else:
+        draw_wind(d, gcx, cy, 15, color=glyph_color)
+    d.text((left + gw + gap, cy), text, font=font, fill=color, anchor="lm")
 
 
 def render_forecast(days: list[DayForecast], city_name: str, lang: str = "en") -> bytes:
     lang = i18n.lang_or_default(lang)
     n_days = len(days)
-    width = MARGIN * 2 + LEFT_W + DAY_W * n_days
-    height = (MARGIN * 2 + TITLE_H + DAYHEAD_H + PARTLABEL_H + ICON_H
-              + TEMP_H + WIND_H + PRECIP_H + FOOTER_H)
+    width = MARGIN * 2 + LEFT_W + CELL_W * N_PARTS
+    height = MARGIN * 2 + TITLE_H + LEGEND_H + HEAD_H + CELL_H * n_days + FOOTER_H
 
     img = Image.new("RGB", (width, height), BG)
     d = ImageDraw.Draw(img)
 
     f_title = _load_font(30, bold=True)
-    f_day = _load_font(20, bold=True)
-    f_part = _load_font(16)
+    f_legend = _load_font(15)
+    f_head = _load_font(17, bold=True)
+    f_day = _load_font(22, bold=True)
+    f_date = _load_font(15)
     f_temp = _load_font(22, bold=True)
-    f_val = _load_font(18)
-    f_rowlabel = _load_font(16, bold=True)
+    f_stat = _load_font(15)
     f_foot = _load_font(14)
 
     weekdays = i18n.WEEKDAYS[lang]
@@ -109,119 +125,99 @@ def render_forecast(days: list[DayForecast], city_name: str, lang: str = "en") -
     labels = i18n.LABELS[lang]
 
     grid_left = MARGIN + LEFT_W
-    x_top = MARGIN
+    y = MARGIN
 
     # ---- title ----
-    d.text((MARGIN, x_top + 8), labels["title"].format(city=city_name),
-           font=f_title, fill=INK)
-    y = x_top + TITLE_H
+    d.text((MARGIN, y + 6), labels["title"].format(city=city_name), font=f_title, fill=INK)
+    y += TITLE_H
 
-    def col_x(day_i, part_i):
-        return grid_left + day_i * DAY_W + part_i * COL_W
+    # ---- legend ----
+    lx, lcy = MARGIN + 2, y + LEGEND_H / 2
+    draw_droplet(d, lx + 8, lcy, 15, color=PRECIP_INK)
+    d.text((lx + 22, lcy), labels["precip"], font=f_legend, fill=MUTED, anchor="lm")
+    lx += 22 + d.textlength(labels["precip"], font=f_legend) + 28
+    draw_wind(d, lx + 8, lcy, 15, color=WIND_INK)
+    d.text((lx + 22, lcy), labels["wind"], font=f_legend, fill=MUTED, anchor="lm")
+    y += LEGEND_H
 
-    # ---- alternating day background (whole grid height) ----
-    grid_top = y
-    grid_bottom = y + DAYHEAD_H + PARTLABEL_H + ICON_H + TEMP_H + WIND_H + PRECIP_H
-    for i in range(n_days):
-        if i % 2 == 1:
-            x0 = grid_left + i * DAY_W
-            d.rectangle([x0, grid_top, x0 + DAY_W, grid_bottom], fill=COL_ALT)
+    # ---- daypart header ----
+    d.rectangle([MARGIN, y, width - MARGIN, y + HEAD_H], fill=HEADER_BG)
+    for p in range(N_PARTS):
+        cx = grid_left + p * CELL_W + CELL_W / 2
+        d.text((cx, y + HEAD_H / 2), dayparts[p], font=f_head, fill=INK, anchor="mm")
+    head_bottom = y + HEAD_H
+    y = head_bottom
 
-    # ---- day header row ----
-    d.rectangle([MARGIN, y, width - MARGIN, y + DAYHEAD_H], fill=HEADER_BG)
+    grid_top = head_bottom
+    grid_bottom = grid_top + CELL_H * n_days
+
+    # ---- day rows ----
     for i, day in enumerate(days):
-        cx = grid_left + i * DAY_W + DAY_W / 2
-        txt = f"{weekdays[day.day.weekday()]}, {day.day.day} {months[day.day.month]}"
-        _center_text(d, cx, y + DAYHEAD_H / 2, txt, f_day, INK)
-    y += DAYHEAD_H
+        row_top = grid_top + i * CELL_H
+        is_weekend = day.day.weekday() >= 5
+        if is_weekend:
+            bg = WEEKEND_BG
+        elif i % 2 == 1:
+            bg = ROW_ALT
+        else:
+            bg = BG
+        if bg != BG:
+            d.rectangle([MARGIN, row_top, width - MARGIN, row_top + CELL_H], fill=bg)
 
-    # ---- daypart labels row ----
-    for i, day in enumerate(days):
-        for part_i in range(4):
-            cx = col_x(i, part_i) + COL_W / 2
-            _center_text(d, cx, y + PARTLABEL_H / 2, dayparts[part_i], f_part, MUTED)
-    y += PARTLABEL_H
+        # day label (left column)
+        lcx = MARGIN + LEFT_W / 2
+        d.text((lcx, row_top + CELL_H / 2 - 12), weekdays[day.day.weekday()],
+               font=f_day, fill=INK, anchor="mm")
+        d.text((lcx, row_top + CELL_H / 2 + 14),
+               f"{day.day.day} {months[day.day.month]}", font=f_date, fill=MUTED, anchor="mm")
 
-    # ---- icons row ----
-    for i, day in enumerate(days):
-        cell_bg = COL_ALT if i % 2 == 1 else BG
         parts = {p.index: p for p in day.dayparts}
-        for part_i in range(4):
-            p = parts.get(part_i)
+        for p_i in range(N_PARTS):
+            p = parts.get(p_i)
+            x0 = grid_left + p_i * CELL_W
             if not p:
+                d.text((x0 + CELL_W / 2, row_top + CELL_H / 2), "—",
+                       font=f_stat, fill=MUTED, anchor="mm")
                 continue
+            cx = x0 + CELL_W / 2
+
+            # icon (moon at night for clear/partly)
             kind = p.icon
-            if part_i == 0 and kind in ("clear", "partly"):  # night column
+            if p_i == 0 and kind in ("clear", "partly"):
                 kind += "_night"
-            cx = col_x(i, part_i) + COL_W / 2
-            cy = y + ICON_H / 2
-            draw_icon(d, kind, cx, cy, ICON_H * 0.62, bg=cell_bg)
-    y += ICON_H
+            draw_icon(d, kind, cx, row_top + 32, 48, bg=bg)
 
-    # ---- temperature row ----
-    d.text((MARGIN, y + TEMP_H / 2 - 8), labels["temp"], font=f_rowlabel, fill=MUTED)
-    for i, day in enumerate(days):
-        parts = {p.index: p for p in day.dayparts}
-        for part_i in range(4):
-            p = parts.get(part_i)
-            if not p:
-                continue
-            x0 = col_x(i, part_i)
-            pad = 6
-            d.rounded_rectangle([x0 + pad, y + 8, x0 + COL_W - pad, y + TEMP_H - 8],
-                                radius=8, fill=_temp_color(p.temp))
-            cx = x0 + COL_W / 2
+            # temperature pill
+            pill_w, pill_h = 78, 30
+            pill_top = row_top + 62
+            d.rounded_rectangle([cx - pill_w / 2, pill_top, cx + pill_w / 2, pill_top + pill_h],
+                                radius=9, fill=_temp_color(p.temp))
             sign = "+" if p.temp > 0 else ""
-            _center_text(d, cx, y + TEMP_H / 2, f"{sign}{p.temp}°", f_temp, INK)
-    y += TEMP_H
+            d.text((cx, pill_top + pill_h / 2), f"{sign}{p.temp}°",
+                   font=f_temp, fill=INK, anchor="mm")
 
-    # ---- wind row ----
-    d.text((MARGIN, y + WIND_H / 2 - 8), labels["wind"], font=f_rowlabel, fill=MUTED)
-    for i, day in enumerate(days):
-        parts = {p.index: p for p in day.dayparts}
-        for part_i in range(4):
-            p = parts.get(part_i)
-            if not p:
-                continue
-            cx = col_x(i, part_i) + COL_W / 2
-            _center_text(d, cx, y + WIND_H / 2, str(p.gust_ms), f_val, INK)
-    y += WIND_H
-
-    # ---- precipitation row ----
-    d.text((MARGIN, y + PRECIP_H / 2 - 8), labels["precip"], font=f_rowlabel, fill=MUTED)
-    for i, day in enumerate(days):
-        parts = {p.index: p for p in day.dayparts}
-        for part_i in range(4):
-            p = parts.get(part_i)
-            if not p:
-                continue
-            x0 = col_x(i, part_i)
-            cx = x0 + COL_W / 2
-            cy = y + PRECIP_H / 2
+            # precip + wind stats
+            stat_cy = row_top + 112
             if p.precip_mm <= 0:
-                _center_text(d, cx, cy, "0", f_val, MUTED)
+                _stat(d, cx - CELL_W * 0.21, stat_cy, "drop", "0", f_stat, MUTED, MUTED)
             else:
-                pad = 6
-                d.rounded_rectangle([x0 + pad, y + 8, x0 + COL_W - pad, y + PRECIP_H - 8],
-                                    radius=8, fill=PRECIP_BG)
                 txt = "<0.1" if p.precip_mm < 0.1 else _fmt_mm(p.precip_mm)
-                _center_text(d, cx, cy, txt, f_val, PRECIP_INK)
-    y += PRECIP_H
+                _stat(d, cx - CELL_W * 0.21, stat_cy, "drop", txt, f_stat, PRECIP_INK, PRECIP_INK)
+            _stat(d, cx + CELL_W * 0.21, stat_cy, "wind", str(p.gust_ms), f_stat, INK, WIND_INK)
 
     # ---- grid lines ----
-    for i in range(n_days + 1):
-        x = grid_left + i * DAY_W
+    for p in range(N_PARTS + 1):
+        x = grid_left + p * CELL_W
         d.line([(x, grid_top), (x, grid_bottom)], fill=GRID, width=2)
-    d.line([(MARGIN, grid_bottom), (width - MARGIN, grid_bottom)], fill=GRID, width=2)
+    for i in range(n_days + 1):
+        yy = grid_top + i * CELL_H
+        d.line([(MARGIN, yy), (width - MARGIN, yy)], fill=GRID, width=2)
+    d.line([(MARGIN, grid_top), (MARGIN, grid_bottom)], fill=GRID, width=2)
+    d.line([(width - MARGIN, grid_top), (width - MARGIN, grid_bottom)], fill=GRID, width=2)
 
     # ---- footer ----
-    d.text((MARGIN, height - MARGIN - 4), labels["source"], font=f_foot, fill=MUTED)
+    d.text((MARGIN, height - MARGIN + 2), labels["source"], font=f_foot, fill=MUTED)
 
     buf = io.BytesIO()
     img.save(buf, format="PNG")
     return buf.getvalue()
-
-
-def _fmt_mm(v: float) -> str:
-    s = f"{v:.1f}"
-    return s[:-2] if s.endswith(".0") else s

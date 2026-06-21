@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import logging
 import time
-from datetime import date, datetime, timedelta
+from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from . import i18n
@@ -16,21 +16,8 @@ from .weather import DayForecast, fetch_forecast
 log = logging.getLogger("bot")
 
 
-def _fmt_day_option(d: date, lang: str) -> str:
-    return f"{i18n.WEEKDAYS[lang][d.weekday()]} {d.day} {i18n.MONTHS[lang][d.month]}"
-
-
-def build_poll_options(days: list[DayForecast], lang: str) -> list[str]:
-    """One option per forecast day, e.g. 'Пн 22 июн'. Max 12 per Telegram."""
-    lang = lang if lang in i18n.WEEKDAYS else "ru"
-    return [_fmt_day_option(day.day, lang) for day in days[:12]]
-
-
-def default_poll_options(lang: str, n: int = 7) -> list[str]:
-    """Day options starting today — used when posting a poll without a forecast."""
-    lang = lang if lang in i18n.WEEKDAYS else "ru"
-    today = date.today()
-    return [_fmt_day_option(today + timedelta(days=i), lang) for i in range(n)]
+# Fixed poll options. Override with the POLL_OPTIONS env var (comma-separated).
+DEFAULT_POLL_OPTIONS = ["Вторник", "Среда", "Четверг", "Пятница"]
 
 
 def _caption(cfg: Config, days: list[DayForecast], lang: str) -> str:
@@ -55,7 +42,7 @@ def do_post(cfg: Config, tg: TelegramClient, store: Store, now: datetime,
     tg.send_photo(image, caption=caption, chat_id=target)
     log.info("Sent forecast image (%d days)", len(days))
 
-    options = cfg.poll_options or build_poll_options(days, cfg.poll_lang)
+    options = cfg.poll_options or DEFAULT_POLL_OPTIONS
     poll_msg = tg.send_poll(cfg.poll_question, options, chat_id=target)
     store.add_poll(int(poll_msg["chat"]["id"]), poll_msg["message_id"], now)
     log.info("Sent poll msg_id=%s with %d options", poll_msg["message_id"], len(options))
@@ -77,7 +64,7 @@ def post_poll_only(cfg: Config, tg: TelegramClient, store: Store, now: datetime,
                    chat_id: str | int | None = None) -> None:
     """Post just the poll (no image). Uses date-based options, no weather fetch."""
     target = chat_id or cfg.chat_id
-    options = cfg.poll_options or default_poll_options(cfg.poll_lang)
+    options = cfg.poll_options or DEFAULT_POLL_OPTIONS
     poll_msg = tg.send_poll(cfg.poll_question, options, chat_id=target)
     store.add_poll(int(poll_msg["chat"]["id"]), poll_msg["message_id"], now)
     log.info("Sent poll only msg_id=%s -> chat %s", poll_msg["message_id"], target)

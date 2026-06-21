@@ -145,6 +145,27 @@ def _thunder(draw, cx, cy, size):
     ], fill=BOLT)
 
 
+def draw_droplet(draw: ImageDraw.ImageDraw, cx: float, cy: float, size: float,
+                 color=RAIN) -> None:
+    """A small teardrop, for the precipitation stat."""
+    r = size * 0.5
+    draw.polygon([(cx, cy - r * 1.2), (cx - r * 0.85, cy + r * 0.2),
+                  (cx + r * 0.85, cy + r * 0.2)], fill=color)
+    draw.ellipse([cx - r * 0.85, cy - r * 0.2, cx + r * 0.85, cy + r * 1.0], fill=color)
+
+
+def draw_wind(draw: ImageDraw.ImageDraw, cx: float, cy: float, size: float,
+              color=CLOUD_DARK) -> None:
+    """Three stacked breeze lines, for the wind-gust stat."""
+    w = size
+    lw = max(2, int(size * 0.16))
+    draw.line([(cx - w * 0.55, cy - w * 0.3), (cx + w * 0.35, cy - w * 0.3)],
+              fill=color, width=lw)
+    draw.line([(cx - w * 0.55, cy), (cx + w * 0.55, cy)], fill=color, width=lw)
+    draw.line([(cx - w * 0.55, cy + w * 0.3), (cx + w * 0.2, cy + w * 0.3)],
+              fill=color, width=lw)
+
+
 _DISPATCH = {
     "clear": _clear,
     "clear_night": _clear_night,

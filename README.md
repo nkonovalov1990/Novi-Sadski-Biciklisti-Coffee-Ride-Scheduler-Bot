@@ -14,11 +14,13 @@ on demand. Code lives on GitHub, runs on **Railway** as an always-on service.
 
 ## What it posts
 
-1. **Forecast image** — 7 days, each split into **Night / Morning / Day / Evening**, showing:
+1. **Forecast image** — a grid with **one row per day** (top = first forecast day) and four
+   columns for **Night / Morning / Day / Evening**. Each cell shows:
    - temperature (°C, color-coded)
    - conditions (drawn icons: sun, moon, clouds, rain, snow, fog, thunder)
-   - precipitation (mm)
-   - wind gusts (m/s)
+   - precipitation (mm) 💧 and wind gusts (m/s)
+
+   Posted on Monday (the default schedule), the rows run Monday → Sunday.
 
    Data comes from [Open-Meteo](https://open-meteo.com/) (free, no API key). The image is
    drawn with Pillow — no headless browser needed.
@@ -28,7 +30,7 @@ on demand. Code lives on GitHub, runs on **Railway** as an always-on service.
    - **Non-anonymous** → voters' names are visible
    - **Multiple answers allowed**
    - **Re-voting allowed** (default Telegram behaviour for regular polls)
-   - One option per upcoming day (`Пн 22 июн`, `Вт 23 июн`, …)
+   - Fixed options: **Вторник, Среда, Четверг, Пятница** (configurable via `POLL_OPTIONS`)
    - **Closed automatically after 24h**; results remain visible after closing
 
 ---
@@ -122,8 +124,7 @@ All via environment variables (see [`.env.example`](.env.example)):
 | `POST_WEEKDAY` | `0` (Mon) | 0=Mon … 6=Sun |
 | `POST_HOUR` | `9` | hour of day, 0–23 |
 | `POLL_QUESTION` | *Когда кафа?…* | poll title |
-| `POLL_LANG` | `ru` | language of day options (`ru`/`en`/`sr`) |
-| `POLL_OPTIONS` | *(auto: next 7 days)* | comma-separated custom options (overrides auto) |
+| `POLL_OPTIONS` | *Вторник, Среда, Четверг, Пятница* | comma-separated answer options |
 | `POLL_OPEN_HOURS` | `24` | hours before the bot closes the poll |
 | `IMAGE_LANG` | `en` | image label language (`en`/`ru`/`sr`) |
 | `DATA_DIR` | `./data` | where the SQLite state file lives (use `/data` on Railway) |

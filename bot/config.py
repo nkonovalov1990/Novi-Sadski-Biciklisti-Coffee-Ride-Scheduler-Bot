@@ -23,7 +23,6 @@ class Config:
     post_weekday: int      # 0=Mon .. 6=Sun
     post_hour: int         # 0..23
     poll_question: str
-    poll_lang: str
     poll_options: list[str]
     poll_open_hours: int
     image_lang: str
@@ -45,7 +44,6 @@ class Config:
                 "POLL_QUESTION",
                 "Когда кафа? Можно выбрать несколько вариантов",
             ),
-            poll_lang=_get("POLL_LANG", "ru").lower(),
             poll_options=[o.strip() for o in _get("POLL_OPTIONS", "").split(",") if o.strip()],
             poll_open_hours=int(_get("POLL_OPEN_HOURS", "24")),
             image_lang=_get("IMAGE_LANG", "en").lower(),
