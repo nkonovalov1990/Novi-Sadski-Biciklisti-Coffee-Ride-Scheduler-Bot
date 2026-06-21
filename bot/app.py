@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+import time
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
@@ -36,34 +37,37 @@ def _caption(cfg: Config, days: list[DayForecast], lang: str) -> str:
     return f"<b>{cfg.city_name}</b> · {rng}"
 
 
-def do_post(cfg: Config, tg: TelegramClient, store: Store, now: datetime) -> None:
-    log.info("Fetching forecast for %s", cfg.city_name)
+def do_post(cfg: Config, tg: TelegramClient, store: Store, now: datetime,
+            chat_id: str | int | None = None) -> None:
+    target = chat_id or cfg.chat_id
+    log.info("Fetching forecast for %s -> chat %s", cfg.city_name, target)
     days = fetch_forecast(cfg.latitude, cfg.longitude, cfg.timezone)
     if not days:
         raise RuntimeError("Open-Meteo returned no forecast days")
 
     image = render_forecast(days, cfg.city_name, cfg.image_lang)
     caption = _caption(cfg, days, i18n.lang_or_default(cfg.image_lang))
-    tg.send_photo(image, caption=caption)
+    tg.send_photo(image, caption=caption, chat_id=target)
     log.info("Sent forecast image (%d days)", len(days))
 
     options = cfg.poll_options or build_poll_options(days, cfg.poll_lang)
-    poll_msg = tg.send_poll(cfg.poll_question, options)
-    store.add_poll(poll_msg["message_id"], now)
+    poll_msg = tg.send_poll(cfg.poll_question, options, chat_id=target)
+    store.add_poll(int(poll_msg["chat"]["id"]), poll_msg["message_id"], now)
     log.info("Sent poll msg_id=%s with %d options", poll_msg["message_id"], len(options))
 
 
 def close_due_polls(cfg: Config, tg: TelegramClient, store: Store, now: datetime) -> None:
     cutoff = timedelta(hours=cfg.poll_open_hours)
-    for message_id, created_at in store.open_polls():
+    for chat_id, message_id, created_at in store.open_polls():
         if now - created_at < cutoff:
             continue
         try:
-            tg.stop_poll(message_id)
-            log.info("Closed poll msg_id=%s (age >= %dh)", message_id, cfg.poll_open_hours)
+            tg.stop_poll(message_id, chat_id=chat_id)
+            log.info("Closed poll msg_id=%s in chat %s (age >= %dh)",
+                     message_id, chat_id, cfg.poll_open_hours)
         except Exception as e:  # poll may already be closed/deleted
-            log.warning("Could not close poll %s: %s", message_id, e)
-        store.mark_poll_closed(message_id)
+            log.warning("Could not close poll %s in chat %s: %s", message_id, chat_id, e)
+        store.mark_poll_closed(chat_id, message_id)
 
 
 def run_tick(cfg: Config) -> None:
@@ -103,3 +107,85 @@ def run_close_due(cfg: Config) -> None:
     tg = TelegramClient(cfg.bot_token, cfg.chat_id)
     store = Store(cfg.data_dir)
     close_due_polls(cfg, tg, store, now)
+
+
+# --- interactive command listener (for manual testing in a group) ---
+
+_COMMANDS = [
+    ("forecast", "Publish the forecast + poll into this chat now"),
+    ("closepoll", "Close any poll older than the configured window"),
+    ("ping", "Check the bot is alive"),
+    ("help", "Show available commands"),
+]
+
+_HELP = (
+    "🚲☕ <b>Coffee Ride bot</b>\n"
+    "/forecast — post the weather forecast + poll here now\n"
+    "/closepoll — close due polls now\n"
+    "/ping — health check"
+)
+
+
+def run_listen(cfg: Config) -> None:
+    """Long-poll Telegram and respond to bot commands. Use for manual testing.
+
+    Posts go into the chat the command was sent from, so a test group stays
+    isolated from the production chat. Production posting still uses `tick`.
+    """
+    tz = ZoneInfo(cfg.timezone)
+    tg = TelegramClient(cfg.bot_token, cfg.chat_id)
+    store = Store(cfg.data_dir)
+    try:
+        tg.set_my_commands(_COMMANDS)
+    except Exception as e:
+        log.warning("setMyCommands failed: %s", e)
+
+    if cfg.admin_user_ids:
+        log.info("Command access restricted to user ids: %s", cfg.admin_user_ids)
+    else:
+        log.warning("ADMIN_USER_IDS not set — anyone in the chat can trigger commands")
+
+    log.info("Listening for commands… (Ctrl+C to stop)")
+    offset: int | None = None
+    while True:
+        try:
+            updates = tg.get_updates(offset, timeout=30)
+        except Exception as e:
+            log.warning("getUpdates error: %s", e)
+            time.sleep(3)
+            continue
+        for upd in updates:
+            offset = upd["update_id"] + 1
+            _handle_update(cfg, tg, store, tz, upd)
+
+
+def _handle_update(cfg, tg, store, tz, upd) -> None:
+    msg = upd.get("message")
+    if not msg:
+        return
+    text = (msg.get("text") or "").strip()
+    if not text.startswith("/"):
+        return
+    chat_id = msg["chat"]["id"]
+    user_id = (msg.get("from") or {}).get("id")
+    cmd = text.split()[0].lstrip("/").split("@")[0].lower()
+
+    if cfg.admin_user_ids and user_id not in cfg.admin_user_ids:
+        tg.send_message("⛔ You are not authorized to use this bot.", chat_id=chat_id)
+        log.info("Rejected /%s from unauthorized user %s", cmd, user_id)
+        return
+
+    try:
+        if cmd in ("forecast", "post", "test"):
+            tg.send_message("⏳ Building the forecast…", chat_id=chat_id)
+            do_post(cfg, tg, store, datetime.now(tz), chat_id=chat_id)
+        elif cmd == "closepoll":
+            close_due_polls(cfg, tg, store, datetime.now(tz))
+            tg.send_message("✅ Closed any due polls.", chat_id=chat_id)
+        elif cmd == "ping":
+            tg.send_message("pong ✅", chat_id=chat_id)
+        elif cmd in ("help", "start"):
+            tg.send_message(_HELP, chat_id=chat_id)
+    except Exception as e:
+        log.exception("Command /%s failed", cmd)
+        tg.send_message(f"⚠️ Command failed: {e}", chat_id=chat_id)

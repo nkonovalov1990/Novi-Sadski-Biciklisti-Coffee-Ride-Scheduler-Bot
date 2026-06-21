@@ -121,11 +121,39 @@ All via environment variables (see [`.env.example`](.env.example)):
 
 ```bash
 python -m bot tick        # hourly job: post if scheduled + close due polls (Railway uses this)
-python -m bot post        # force a post now (manual / testing)
+python -m bot post        # force a post into TELEGRAM_CHAT_ID now (CLI)
+python -m bot listen      # interactive: respond to /forecast etc. in chat (manual testing)
 python -m bot close-due   # close any polls past POLL_OPEN_HOURS now
 python -m bot preview          # render the live forecast image to forecast_preview.png
 python -m bot preview --sample # render from built-in sample data (no network)
 ```
+
+## Testing manually from a Telegram group
+
+Run the bot in **listen** mode and trigger it with commands — handy for a throwaway test group
+before going live:
+
+```bash
+python -m bot listen
+```
+
+Then in the chat (the bot must be a member; in groups make it admin or use `/cmd@YourBot`):
+
+| Command | What it does |
+|---|---|
+| `/forecast` | Builds and posts the forecast image **+ poll into that same chat** |
+| `/closepoll` | Closes any poll past `POLL_OPEN_HOURS` now |
+| `/ping` | Replies `pong` (health check) |
+| `/help` | Lists commands |
+
+Because the post lands in **the chat the command came from**, you can test freely in a test
+group without touching your production group. Restrict who may trigger it with
+`ADMIN_USER_IDS` (comma-separated user IDs); leave it empty to allow anyone in the chat.
+
+`listen` is a long-running process meant for testing — production posting is the scheduled
+`tick` cron. You can run `listen` locally, or temporarily set Railway's `startCommand` to
+`python -m bot listen` (and remove `cronSchedule`) on a separate test service if you want it
+always reachable.
 
 ## Local development
 

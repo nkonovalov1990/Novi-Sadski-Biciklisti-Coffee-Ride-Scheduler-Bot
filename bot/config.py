@@ -28,6 +28,7 @@ class Config:
     poll_open_hours: int
     image_lang: str
     data_dir: str
+    admin_user_ids: list[int]
 
     @classmethod
     def from_env(cls) -> "Config":
@@ -49,4 +50,7 @@ class Config:
             poll_open_hours=int(_get("POLL_OPEN_HOURS", "24")),
             image_lang=_get("IMAGE_LANG", "en").lower(),
             data_dir=_get("DATA_DIR", "./data"),
+            admin_user_ids=[
+                int(x) for x in _get("ADMIN_USER_IDS", "").replace(" ", "").split(",") if x
+            ],
         )

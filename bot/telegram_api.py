@@ -22,9 +22,10 @@ class TelegramClient:
             raise TelegramError(f"{method} failed: {data}")
         return data["result"]
 
-    def send_photo(self, image: bytes, caption: str | None = None) -> dict:
+    def send_photo(self, image: bytes, caption: str | None = None,
+                   chat_id: str | int | None = None) -> dict:
         files = {"photo": ("forecast.png", image, "image/png")}
-        data = {"chat_id": self.chat_id}
+        data = {"chat_id": chat_id or self.chat_id}
         if caption:
             data["caption"] = caption
             data["parse_mode"] = "HTML"
@@ -32,9 +33,10 @@ class TelegramClient:
 
     def send_poll(self, question: str, options: list[str],
                   allows_multiple_answers: bool = True,
-                  is_anonymous: bool = False) -> dict:
+                  is_anonymous: bool = False,
+                  chat_id: str | int | None = None) -> dict:
         data = {
-            "chat_id": self.chat_id,
+            "chat_id": chat_id or self.chat_id,
             "question": question,
             "options": json.dumps(options, ensure_ascii=False),
             "is_anonymous": json.dumps(is_anonymous),
@@ -43,8 +45,32 @@ class TelegramClient:
         }
         return self._post("sendPoll", data=data)
 
-    def stop_poll(self, message_id: int) -> dict:
+    def stop_poll(self, message_id: int, chat_id: str | int | None = None) -> dict:
         return self._post("stopPoll", data={
-            "chat_id": self.chat_id,
+            "chat_id": chat_id or self.chat_id,
             "message_id": message_id,
+        })
+
+    def send_message(self, text: str, chat_id: str | int | None = None) -> dict:
+        return self._post("sendMessage", data={
+            "chat_id": chat_id or self.chat_id,
+            "text": text,
+            "parse_mode": "HTML",
+        })
+
+    def get_updates(self, offset: int | None = None, timeout: int = 30) -> list[dict]:
+        params = {"timeout": timeout, "allowed_updates": json.dumps(["message"])}
+        if offset is not None:
+            params["offset"] = offset
+        # request timeout must outlast the long-poll
+        resp = requests.get(f"{self.base}/getUpdates", params=params, timeout=timeout + 15)
+        data = resp.json()
+        if not data.get("ok"):
+            raise TelegramError(f"getUpdates failed: {data}")
+        return data["result"]
+
+    def set_my_commands(self, commands: list[tuple[str, str]]) -> dict:
+        payload = [{"command": c, "description": d} for c, d in commands]
+        return self._post("setMyCommands", data={
+            "commands": json.dumps(payload, ensure_ascii=False),
         })

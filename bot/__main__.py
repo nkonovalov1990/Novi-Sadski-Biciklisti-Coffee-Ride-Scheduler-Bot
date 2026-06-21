@@ -5,6 +5,8 @@ Commands:
               and close any poll older than POLL_OPEN_HOURS. This is the one
               you point Railway's cron at (e.g. schedule "0 * * * *").
   post        Post the forecast + poll right now (manual trigger / testing).
+  listen      Run a bot that responds to /forecast, /closepoll, /ping in chat.
+              Use this to test manually from a group. Long-running process.
   close-due   Close polls past their window now (without posting).
   preview     Render the forecast image to a local PNG (no Telegram needed).
 """
@@ -41,7 +43,7 @@ def main(argv: list[str]) -> int:
     if cmd == "preview":
         return _preview(argv[1:])
 
-    from .app import run_close_due, run_post_now, run_tick
+    from .app import run_close_due, run_listen, run_post_now, run_tick
     from .config import Config
 
     cfg = Config.from_env()
@@ -49,6 +51,8 @@ def main(argv: list[str]) -> int:
         run_tick(cfg)
     elif cmd == "post":
         run_post_now(cfg)
+    elif cmd == "listen":
+        run_listen(cfg)
     elif cmd == "close-due":
         run_close_due(cfg)
     else:

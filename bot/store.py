@@ -29,9 +29,11 @@ class Store:
                     posted_at TEXT NOT NULL
                 );
                 CREATE TABLE IF NOT EXISTS polls (
-                    message_id INTEGER PRIMARY KEY,
+                    chat_id    INTEGER NOT NULL,
+                    message_id INTEGER NOT NULL,
                     created_at TEXT NOT NULL,
-                    closed     INTEGER NOT NULL DEFAULT 0
+                    closed     INTEGER NOT NULL DEFAULT 0,
+                    PRIMARY KEY (chat_id, message_id)
                 );
                 """
             )
@@ -54,23 +56,27 @@ class Store:
             c.commit()
 
     # ---- polls ----
-    def add_poll(self, message_id: int, created_at: datetime) -> None:
+    def add_poll(self, chat_id: int, message_id: int, created_at: datetime) -> None:
         with closing(self._conn()) as c:
             c.execute(
-                "INSERT OR REPLACE INTO polls (message_id, created_at, closed) "
-                "VALUES (?, ?, 0)",
-                (message_id, created_at.isoformat()),
+                "INSERT OR REPLACE INTO polls (chat_id, message_id, created_at, closed) "
+                "VALUES (?, ?, ?, 0)",
+                (chat_id, message_id, created_at.isoformat()),
             )
             c.commit()
 
-    def open_polls(self) -> list[tuple[int, datetime]]:
+    def open_polls(self) -> list[tuple[int, int, datetime]]:
+        """Returns (chat_id, message_id, created_at) for each unclosed poll."""
         with closing(self._conn()) as c:
             rows = c.execute(
-                "SELECT message_id, created_at FROM polls WHERE closed = 0"
+                "SELECT chat_id, message_id, created_at FROM polls WHERE closed = 0"
             ).fetchall()
-        return [(mid, datetime.fromisoformat(ts)) for mid, ts in rows]
+        return [(cid, mid, datetime.fromisoformat(ts)) for cid, mid, ts in rows]
 
-    def mark_poll_closed(self, message_id: int) -> None:
+    def mark_poll_closed(self, chat_id: int, message_id: int) -> None:
         with closing(self._conn()) as c:
-            c.execute("UPDATE polls SET closed = 1 WHERE message_id = ?", (message_id,))
+            c.execute(
+                "UPDATE polls SET closed = 1 WHERE chat_id = ? AND message_id = ?",
+                (chat_id, message_id),
+            )
             c.commit()
