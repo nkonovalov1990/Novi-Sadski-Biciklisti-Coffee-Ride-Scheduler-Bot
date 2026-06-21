@@ -51,12 +51,25 @@ class TelegramClient:
             "message_id": message_id,
         })
 
-    def send_message(self, text: str, chat_id: str | int | None = None) -> dict:
-        return self._post("sendMessage", data={
+    def send_rich_message(self, html: str | None = None, markdown: str | None = None,
+                          chat_id: str | int | None = None) -> dict:
+        """Send a Bot API 10.1 rich message. Provide exactly one of html/markdown."""
+        rm: dict = {}
+        if html is not None:
+            rm["html"] = html
+        if markdown is not None:
+            rm["markdown"] = markdown
+        return self._post("sendRichMessage", data={
             "chat_id": chat_id or self.chat_id,
-            "text": text,
-            "parse_mode": "HTML",
+            "rich_message": json.dumps(rm, ensure_ascii=False),
         })
+
+    def send_message(self, text: str, chat_id: str | int | None = None,
+                     parse_mode: str | None = "HTML") -> dict:
+        data = {"chat_id": chat_id or self.chat_id, "text": text}
+        if parse_mode:
+            data["parse_mode"] = parse_mode
+        return self._post("sendMessage", data=data)
 
     def get_updates(self, offset: int | None = None, timeout: int = 30) -> list[dict]:
         params = {"timeout": timeout, "allowed_updates": json.dumps(["message"])}

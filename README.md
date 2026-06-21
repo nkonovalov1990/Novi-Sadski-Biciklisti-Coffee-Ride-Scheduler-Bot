@@ -1,31 +1,36 @@
 # Coffee Ride Scheduler Bot ☕🚲
 
 A Telegram bot for the **Novi Sadski Biciklisti** group. Once a week, at a time you
-choose, it posts a generated **7-day weather forecast image for Novi Sad** and then a
-**poll** asking when to go for coffee. The poll auto-closes after 24 hours (results stay
-visible).
+choose, it posts a **7-day morning weather forecast for Novi Sad** as a monospace text
+message, then a **poll** asking when to go for coffee. The poll auto-closes after 24 hours
+(results stay visible).
 
-It also responds to chat commands (`/forecast`, `/weather`, `/poll`) so you can trigger things
-on demand. Code lives on GitHub, runs on **Railway** as an always-on service.
-
-![preview](docs/preview.png)
+It also responds to chat commands (`/forecast`, `/weather`, `/table`, `/poll`) so you can
+trigger things on demand. Code lives on GitHub, runs on **Railway** as an always-on service.
 
 ---
 
 ## What it posts
 
-1. **Forecast image** — a grid with **one row per day** (top = first forecast day) and four
-   columns for **Night / Morning / Day / Evening**. Each cell shows:
-   - temperature (°C, color-coded)
-   - conditions (drawn icons: sun, moon, clouds, rain, snow, fog, thunder)
-   - precipitation (mm) 💧 and wind gusts (m/s)
+1. **Forecast (text)** — a monospace `<pre>` block, one line per day, showing the **morning**
+   (09:00–11:00) conditions emoji, temperature, precipitation (mm) and wind gusts (m/s):
 
-   Posted on Monday (the default schedule), the rows run Monday → Sunday.
+   ```
+   Утренний прогноз
+   Пн ☀️ +28°C 💧0,0mm 💨4m/s
+   Вт ☀️ +30°C 💧0,0mm 💨4m/s
+   Ср 🌧️ +29°C 💧1,0mm 💨4m/s
+   ```
 
-   Data comes from [Open-Meteo](https://open-meteo.com/) (free, no API key). The image is
-   drawn with Pillow — no headless browser needed.
+   Data comes from [Open-Meteo](https://open-meteo.com/) (free, no API key). Posted on Monday
+   (the default schedule), the rows run Monday → Sunday. Language follows `IMAGE_LANG`
+   (set `IMAGE_LANG=ru` for the Russian output above).
 
-2. **Poll** — right after the image:
+   - A **native table view** (real `<table>` via `sendRichMessage`, Bot API 10.1) is available
+     via the `/table` command — see the [note on tables](#a-note-on-tables) below.
+   - A **PNG image** renderer also still exists (`python -m bot preview`), kept as an option.
+
+2. **Poll** — right after the forecast:
    - Question: *«Когда кафа? Можно выбрать несколько вариантов»* (configurable)
    - **Non-anonymous** → voters' names are visible
    - **Multiple answers allowed**
@@ -40,14 +45,28 @@ on demand. Code lives on GitHub, runs on **Railway** as an always-on service.
 Your spec asked for two things the Telegram **Bot API simply cannot do**:
 
 1. **"Let voters add their own option."** Telegram polls do **not** support user-suggested
-   options — there is no such flag in the app or the API. Workarounds: pre-seed enough day
-   options (what this bot does), or add a free-form `Other (write in comments 👇)` option and
-   let people reply in the thread. Set custom options via `POLL_OPTIONS` if you want.
+   options — there is no such flag in the app or the API. This bot uses a fixed option list
+   (`POLL_OPTIONS`, default Вторник/Среда/Четверг/Пятница). Alternative: add a free-form
+   `Other (write in comments 👇)` option and let people reply in the thread.
 2. **24-hour auto-close.** The API's built-in auto-close (`open_period` / `close_date`) is
    capped at **600 seconds**. So a 24h close can't be set at creation time. Instead the bot
    **remembers the poll** and closes it on a later run once it's older than `POLL_OPEN_HOURS`.
-   This is why the cron runs **hourly** (it both posts weekly *and* reaps due polls), and why
-   it needs a small bit of persistent storage (a Railway Volume).
+   The always-on `serve` process checks once a minute, so it both posts weekly *and* reaps due
+   polls. State lives in a small SQLite file (a Railway Volume keeps it across restarts).
+
+---
+
+## A note on tables
+
+Since **Bot API 10.1** (June 2026) Telegram supports real tables via
+[rich messages](https://core.telegram.org/bots/api#rich-messages). The `/table` command sends a
+native `<table>` through the new `sendRichMessage` method — Telegram renders borders, striping
+and column alignment itself (no monospace tricks). Built in `render_morning_rich_html()` in
+`bot/text_render.py`; sent via `TelegramClient.send_rich_message()`.
+
+`sendRichMessage` takes `chat_id` + a `rich_message` object (`InputRichMessage`) where exactly
+one of `html` / `markdown` is set; we pass `html`. This is brand-new — if a client renders it
+oddly, the plain `<pre>` text view (`/weather`) is the safe default.
 
 ---
 
@@ -140,8 +159,9 @@ stays isolated from your production chat:
 
 | Command | What it does |
 |---|---|
-| `/forecast` | Forecast image **+ poll** (the full real post) |
-| `/weather` | **Only** the forecast image |
+| `/forecast` | Forecast text **+ poll** (the full real post) |
+| `/weather` | **Only** the forecast text |
+| `/table` | Native **table** view (real `<table>` via `sendRichMessage`, test) |
 | `/poll` | **Only** an example coffee poll (for testing) |
 | `/closepoll` | Closes any poll past `POLL_OPEN_HOURS` now |
 | `/chatid` | Replies with the chat's id (handy for `TELEGRAM_CHAT_ID`) |
@@ -158,8 +178,10 @@ python -m bot serve       # always-on: chat commands + weekly schedule (Railway 
 python -m bot tick        # one-shot scheduled pass (for a cron deployment instead of serve)
 python -m bot post        # force a post into TELEGRAM_CHAT_ID now
 python -m bot close-due   # close any polls past POLL_OPEN_HOURS now
-python -m bot preview          # render the live forecast image to forecast_preview.png
-python -m bot preview --sample # render from built-in sample data (no network)
+python -m bot preview --text    # print the text forecast message to stdout
+python -m bot preview --table   # print the rich-message <table> HTML to stdout
+python -m bot preview           # render the (legacy) PNG image to forecast_preview.png
+python -m bot preview --sample  # any of the above with built-in data (no network)
 ```
 
 ## Local development
@@ -168,8 +190,8 @@ python -m bot preview --sample # render from built-in sample data (no network)
 python -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
 cp .env.example .env        # fill in token (chat id optional for command testing)
-python -m bot preview --sample   # see the image without any secrets
-python -m bot serve              # run the bot, then send /forecast in your test chat
+python -m bot preview --sample --text   # see the message without any secrets
+python -m bot serve                     # run the bot, then send /forecast in your test chat
 ```
 
 Run `serve` locally and the bot will answer your commands in Telegram while your laptop is on —

@@ -1,8 +1,8 @@
-"""Render the 7-day forecast into a PNG (bytes).
+"""Render the 7-day **morning** forecast into a PNG (bytes).
 
-Layout: one row per day (top = first forecast day), four columns for the
-dayparts (Night / Morning / Day / Evening). Each cell shows the icon,
-temperature, precipitation (mm) and wind gusts (m/s).
+One row per day (top = first forecast day); columns are: day, sky (icon),
+temperature, precipitation (mm), wind gusts (m/s). Only the morning daypart
+(06:00–12:00) is shown.
 """
 from __future__ import annotations
 
@@ -12,8 +12,10 @@ import os
 from PIL import Image, ImageDraw, ImageFont
 
 from . import i18n
-from .icons import draw_droplet, draw_icon, draw_wind
+from .icons import draw_icon
 from .weather import DayForecast
+
+MORNING = 1  # daypart index (see weather.DAYPART_HOURS)
 
 # ---- palette ----
 BG = (255, 255, 255)
@@ -24,18 +26,23 @@ ROW_ALT = (248, 250, 252)
 HEADER_BG = (244, 247, 250)
 WEEKEND_BG = (252, 248, 244)
 PRECIP_INK = (40, 110, 180)
-WIND_INK = (90, 100, 114)
 
 # ---- layout (px) ----
 MARGIN = 28
-LEFT_W = 140          # day-label column
-CELL_W = 152          # per daypart
-CELL_H = 134          # per day
-N_PARTS = 4
-TITLE_H = 54
-LEGEND_H = 32
-HEAD_H = 40           # daypart column headers
+ROW_H = 80
+TITLE_H = 50
+SUB_H = 28
+HEAD_H = 42
 FOOTER_H = 28
+
+# columns: (label-key or None, width)
+COLUMNS = [
+    ("day", 176),
+    ("col_sky", 96),
+    ("col_temp", 120),
+    ("col_precip", 140),
+    ("col_wind", 150),
+]
 
 _FONT_CANDIDATES_REGULAR = [
     "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
@@ -88,132 +95,107 @@ def _fmt_mm(v: float) -> str:
     return s[:-2] if s.endswith(".0") else s
 
 
-def _stat(d, cx, cy, kind, text, font, color, glyph_color):
-    """Draw a small glyph + value, horizontally centered on cx."""
-    tw = d.textlength(text, font=font)
-    gw, gap = 16, 6
-    left = cx - (gw + gap + tw) / 2
-    gcx = left + gw / 2
-    if kind == "drop":
-        draw_droplet(d, gcx, cy, 15, color=glyph_color)
-    else:
-        draw_wind(d, gcx, cy, 15, color=glyph_color)
-    d.text((left + gw + gap, cy), text, font=font, fill=color, anchor="lm")
-
-
 def render_forecast(days: list[DayForecast], city_name: str, lang: str = "en") -> bytes:
     lang = i18n.lang_or_default(lang)
     n_days = len(days)
-    width = MARGIN * 2 + LEFT_W + CELL_W * N_PARTS
-    height = MARGIN * 2 + TITLE_H + LEGEND_H + HEAD_H + CELL_H * n_days + FOOTER_H
+    grid_w = sum(w for _, w in COLUMNS)
+    width = MARGIN * 2 + grid_w
+    height = MARGIN * 2 + TITLE_H + SUB_H + HEAD_H + ROW_H * n_days + FOOTER_H
 
     img = Image.new("RGB", (width, height), BG)
     d = ImageDraw.Draw(img)
 
-    f_title = _load_font(30, bold=True)
-    f_legend = _load_font(15)
-    f_head = _load_font(17, bold=True)
-    f_day = _load_font(22, bold=True)
-    f_date = _load_font(15)
-    f_temp = _load_font(22, bold=True)
-    f_stat = _load_font(15)
+    f_title = _load_font(28, bold=True)
+    f_sub = _load_font(16)
+    f_head = _load_font(15, bold=True)
+    f_day = _load_font(21, bold=True)
+    f_date = _load_font(14)
+    f_temp = _load_font(21, bold=True)
+    f_val = _load_font(18)
     f_foot = _load_font(14)
 
     weekdays = i18n.WEEKDAYS[lang]
     months = i18n.MONTHS[lang]
-    dayparts = i18n.DAYPARTS[lang]
     labels = i18n.LABELS[lang]
 
-    grid_left = MARGIN + LEFT_W
+    # precompute each column's left edge and center
+    x = MARGIN
+    col_x = []
+    for _, w in COLUMNS:
+        col_x.append((x, x + w / 2, x + w))
+        x += w
+
     y = MARGIN
 
-    # ---- title ----
-    d.text((MARGIN, y + 6), labels["title"].format(city=city_name), font=f_title, fill=INK)
+    # ---- title + subtitle ----
+    d.text((MARGIN, y + 4), labels["title"].format(city=city_name), font=f_title, fill=INK)
     y += TITLE_H
+    d.text((MARGIN, y), labels["morning_note"], font=f_sub, fill=MUTED)
+    y += SUB_H
 
-    # ---- legend ----
-    lx, lcy = MARGIN + 2, y + LEGEND_H / 2
-    draw_droplet(d, lx + 8, lcy, 15, color=PRECIP_INK)
-    d.text((lx + 22, lcy), labels["precip"], font=f_legend, fill=MUTED, anchor="lm")
-    lx += 22 + d.textlength(labels["precip"], font=f_legend) + 28
-    draw_wind(d, lx + 8, lcy, 15, color=WIND_INK)
-    d.text((lx + 22, lcy), labels["wind"], font=f_legend, fill=MUTED, anchor="lm")
-    y += LEGEND_H
-
-    # ---- daypart header ----
+    # ---- column header ----
     d.rectangle([MARGIN, y, width - MARGIN, y + HEAD_H], fill=HEADER_BG)
-    for p in range(N_PARTS):
-        cx = grid_left + p * CELL_W + CELL_W / 2
-        d.text((cx, y + HEAD_H / 2), dayparts[p], font=f_head, fill=INK, anchor="mm")
-    head_bottom = y + HEAD_H
-    y = head_bottom
+    for (key, _), (x0, cx, x1) in zip(COLUMNS, col_x):
+        if key == "day":
+            continue
+        d.text((cx, y + HEAD_H / 2), labels[key], font=f_head, fill=INK, anchor="mm")
+    grid_top = y + HEAD_H
+    y = grid_top
+    grid_bottom = grid_top + ROW_H * n_days
 
-    grid_top = head_bottom
-    grid_bottom = grid_top + CELL_H * n_days
-
-    # ---- day rows ----
+    # ---- rows ----
     for i, day in enumerate(days):
-        row_top = grid_top + i * CELL_H
+        row_top = grid_top + i * ROW_H
+        rcy = row_top + ROW_H / 2
         is_weekend = day.day.weekday() >= 5
-        if is_weekend:
-            bg = WEEKEND_BG
-        elif i % 2 == 1:
-            bg = ROW_ALT
-        else:
-            bg = BG
+        bg = WEEKEND_BG if is_weekend else (ROW_ALT if i % 2 == 1 else BG)
         if bg != BG:
-            d.rectangle([MARGIN, row_top, width - MARGIN, row_top + CELL_H], fill=bg)
+            d.rectangle([MARGIN, row_top, width - MARGIN, row_top + ROW_H], fill=bg)
 
-        # day label (left column)
-        lcx = MARGIN + LEFT_W / 2
-        d.text((lcx, row_top + CELL_H / 2 - 12), weekdays[day.day.weekday()],
-               font=f_day, fill=INK, anchor="mm")
-        d.text((lcx, row_top + CELL_H / 2 + 14),
-               f"{day.day.day} {months[day.day.month]}", font=f_date, fill=MUTED, anchor="mm")
+        morning = next((p for p in day.dayparts if p.index == MORNING), None)
 
-        parts = {p.index: p for p in day.dayparts}
-        for p_i in range(N_PARTS):
-            p = parts.get(p_i)
-            x0 = grid_left + p_i * CELL_W
-            if not p:
-                d.text((x0 + CELL_W / 2, row_top + CELL_H / 2), "—",
-                       font=f_stat, fill=MUTED, anchor="mm")
-                continue
-            cx = x0 + CELL_W / 2
+        # column 0: day
+        (x0, cx, x1) = col_x[0]
+        d.text((cx, rcy - 11), weekdays[day.day.weekday()], font=f_day, fill=INK, anchor="mm")
+        d.text((cx, rcy + 13), f"{day.day.day} {months[day.day.month]}",
+               font=f_date, fill=MUTED, anchor="mm")
 
-            # icon (moon at night for clear/partly)
-            kind = p.icon
-            if p_i == 0 and kind in ("clear", "partly"):
-                kind += "_night"
-            draw_icon(d, kind, cx, row_top + 32, 48, bg=bg)
+        if not morning:
+            (x0, cx, x1) = col_x[2]
+            d.text((cx, rcy), "—", font=f_val, fill=MUTED, anchor="mm")
+            continue
 
-            # temperature pill
-            pill_w, pill_h = 78, 30
-            pill_top = row_top + 62
-            d.rounded_rectangle([cx - pill_w / 2, pill_top, cx + pill_w / 2, pill_top + pill_h],
-                                radius=9, fill=_temp_color(p.temp))
-            sign = "+" if p.temp > 0 else ""
-            d.text((cx, pill_top + pill_h / 2), f"{sign}{p.temp}°",
-                   font=f_temp, fill=INK, anchor="mm")
+        # column 1: sky icon (morning -> daytime icon)
+        (x0, cx, x1) = col_x[1]
+        draw_icon(d, morning.icon, cx, rcy, 46, bg=bg)
 
-            # precip + wind stats
-            stat_cy = row_top + 112
-            if p.precip_mm <= 0:
-                _stat(d, cx - CELL_W * 0.21, stat_cy, "drop", "0", f_stat, MUTED, MUTED)
-            else:
-                txt = "<0.1" if p.precip_mm < 0.1 else _fmt_mm(p.precip_mm)
-                _stat(d, cx - CELL_W * 0.21, stat_cy, "drop", txt, f_stat, PRECIP_INK, PRECIP_INK)
-            _stat(d, cx + CELL_W * 0.21, stat_cy, "wind", str(p.gust_ms), f_stat, INK, WIND_INK)
+        # column 2: temperature pill
+        (x0, cx, x1) = col_x[2]
+        pill_w, pill_h = 84, 32
+        d.rounded_rectangle([cx - pill_w / 2, rcy - pill_h / 2, cx + pill_w / 2, rcy + pill_h / 2],
+                            radius=9, fill=_temp_color(morning.temp))
+        sign = "+" if morning.temp > 0 else ""
+        d.text((cx, rcy), f"{sign}{morning.temp}°", font=f_temp, fill=INK, anchor="mm")
+
+        # column 3: precipitation
+        (x0, cx, x1) = col_x[3]
+        if morning.precip_mm <= 0:
+            d.text((cx, rcy), "0", font=f_val, fill=MUTED, anchor="mm")
+        else:
+            txt = "<0.1" if morning.precip_mm < 0.1 else _fmt_mm(morning.precip_mm)
+            d.text((cx, rcy), txt, font=f_val, fill=PRECIP_INK, anchor="mm")
+
+        # column 4: wind gusts
+        (x0, cx, x1) = col_x[4]
+        d.text((cx, rcy), str(morning.gust_ms), font=f_val, fill=INK, anchor="mm")
 
     # ---- grid lines ----
-    for p in range(N_PARTS + 1):
-        x = grid_left + p * CELL_W
-        d.line([(x, grid_top), (x, grid_bottom)], fill=GRID, width=2)
-    for i in range(n_days + 1):
-        yy = grid_top + i * CELL_H
-        d.line([(MARGIN, yy), (width - MARGIN, yy)], fill=GRID, width=2)
-    d.line([(MARGIN, grid_top), (MARGIN, grid_bottom)], fill=GRID, width=2)
+    for (x0, cx, x1) in col_x:
+        d.line([(x0, grid_top), (x0, grid_bottom)], fill=GRID, width=2)
     d.line([(width - MARGIN, grid_top), (width - MARGIN, grid_bottom)], fill=GRID, width=2)
+    for i in range(n_days + 1):
+        yy = grid_top + i * ROW_H
+        d.line([(MARGIN, yy), (width - MARGIN, yy)], fill=GRID, width=2)
 
     # ---- footer ----
     d.text((MARGIN, height - MARGIN + 2), labels["source"], font=f_foot, fill=MUTED)

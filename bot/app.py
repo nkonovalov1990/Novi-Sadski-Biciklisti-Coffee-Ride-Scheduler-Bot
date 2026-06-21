@@ -6,12 +6,11 @@ import time
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
-from . import i18n
 from .config import Config
-from .render import render_forecast
 from .store import Store
 from .telegram_api import TelegramClient
-from .weather import DayForecast, fetch_forecast
+from .text_render import render_morning_rich_html, render_morning_text
+from .weather import fetch_forecast
 
 log = logging.getLogger("bot")
 
@@ -20,27 +19,17 @@ log = logging.getLogger("bot")
 DEFAULT_POLL_OPTIONS = ["Вторник", "Среда", "Четверг", "Пятница"]
 
 
-def _caption(cfg: Config, days: list[DayForecast], lang: str) -> str:
-    if not days:
-        return cfg.city_name
-    first, last = days[0].day, days[-1].day
-    months = i18n.MONTHS[lang]
-    rng = f"{first.day} {months[first.month]} – {last.day} {months[last.month]}"
-    return f"<b>{cfg.city_name}</b> · {rng}"
-
-
 def do_post(cfg: Config, tg: TelegramClient, store: Store, now: datetime,
             chat_id: str | int | None = None) -> None:
+    """Post the morning forecast (text) followed by the poll."""
     target = chat_id or cfg.chat_id
     log.info("Fetching forecast for %s -> chat %s", cfg.city_name, target)
     days = fetch_forecast(cfg.latitude, cfg.longitude, cfg.timezone)
     if not days:
         raise RuntimeError("Open-Meteo returned no forecast days")
 
-    image = render_forecast(days, cfg.city_name, cfg.image_lang)
-    caption = _caption(cfg, days, i18n.lang_or_default(cfg.image_lang))
-    tg.send_photo(image, caption=caption, chat_id=target)
-    log.info("Sent forecast image (%d days)", len(days))
+    tg.send_message(render_morning_text(days, cfg.image_lang), chat_id=target)
+    log.info("Sent forecast text (%d days)", len(days))
 
     options = cfg.poll_options or DEFAULT_POLL_OPTIONS
     poll_msg = tg.send_poll(cfg.poll_question, options, chat_id=target)
@@ -48,16 +37,24 @@ def do_post(cfg: Config, tg: TelegramClient, store: Store, now: datetime,
     log.info("Sent poll msg_id=%s with %d options", poll_msg["message_id"], len(options))
 
 
-def post_image_only(cfg: Config, tg: TelegramClient, chat_id: str | int | None = None) -> None:
-    """Post just the forecast image (no poll)."""
+def post_forecast_text(cfg: Config, tg: TelegramClient, chat_id: str | int | None = None) -> None:
+    """Post just the forecast text (no poll)."""
     target = chat_id or cfg.chat_id
     days = fetch_forecast(cfg.latitude, cfg.longitude, cfg.timezone)
     if not days:
         raise RuntimeError("Open-Meteo returned no forecast days")
-    image = render_forecast(days, cfg.city_name, cfg.image_lang)
-    caption = _caption(cfg, days, i18n.lang_or_default(cfg.image_lang))
-    tg.send_photo(image, caption=caption, chat_id=target)
-    log.info("Sent forecast image only (%d days) -> chat %s", len(days), target)
+    tg.send_message(render_morning_text(days, cfg.image_lang), chat_id=target)
+    log.info("Sent forecast text only (%d days) -> chat %s", len(days), target)
+
+
+def post_table_test(cfg: Config, tg: TelegramClient, chat_id: str | int | None = None) -> None:
+    """Post the rich-message table view via sendRichMessage (Bot API 10.1)."""
+    target = chat_id or cfg.chat_id
+    days = fetch_forecast(cfg.latitude, cfg.longitude, cfg.timezone)
+    if not days:
+        raise RuntimeError("Open-Meteo returned no forecast days")
+    tg.send_rich_message(html=render_morning_rich_html(days, cfg.image_lang), chat_id=target)
+    log.info("Sent rich table (%d days) -> chat %s", len(days), target)
 
 
 def post_poll_only(cfg: Config, tg: TelegramClient, store: Store, now: datetime,
@@ -125,9 +122,10 @@ def run_close_due(cfg: Config) -> None:
 # --- always-on worker: handles commands AND the weekly schedule in one process ---
 
 _COMMANDS = [
-    ("forecast", "Forecast image + poll into this chat now"),
-    ("weather", "Forecast image only (no poll)"),
-    ("poll", "Example coffee poll only (no image)"),
+    ("forecast", "Forecast text + poll into this chat now"),
+    ("weather", "Forecast text only (no poll)"),
+    ("table", "Rich-message table view (Bot API 10.1, test)"),
+    ("poll", "Example coffee poll only (no forecast)"),
     ("closepoll", "Close any poll older than the configured window"),
     ("chatid", "Show this chat's id"),
     ("ping", "Check the bot is alive"),
@@ -136,8 +134,9 @@ _COMMANDS = [
 
 _HELP = (
     "🚲☕ <b>Coffee Ride bot</b>\n"
-    "/forecast — прогноз (картинка) + опрос сюда\n"
-    "/weather — только картинка с прогнозом\n"
+    "/forecast — прогноз (текст) + опрос сюда\n"
+    "/weather — только текстовый прогноз\n"
+    "/table — тестовый вид: rich-таблица (Bot API 10.1)\n"
     "/poll — только опрос (тестовый)\n"
     "/closepoll — закрыть просроченные опросы\n"
     "/chatid — показать id этого чата\n"
@@ -216,12 +215,13 @@ def _handle_update(cfg, tg, store, tz, upd) -> None:
         return
 
     try:
-        if cmd in ("forecast", "post", "test"):
+        if cmd in ("forecast", "post"):
             tg.send_message("⏳ Собираю прогноз…", chat_id=chat_id)
             do_post(cfg, tg, store, datetime.now(tz), chat_id=chat_id)
-        elif cmd in ("weather", "image", "picture"):
-            tg.send_message("⏳ Рисую картинку…", chat_id=chat_id)
-            post_image_only(cfg, tg, chat_id=chat_id)
+        elif cmd in ("weather", "text"):
+            post_forecast_text(cfg, tg, chat_id=chat_id)
+        elif cmd in ("table", "md"):
+            post_table_test(cfg, tg, chat_id=chat_id)
         elif cmd in ("poll", "testpoll"):
             post_poll_only(cfg, tg, store, datetime.now(tz), chat_id=chat_id)
         elif cmd == "closepoll":

@@ -6,10 +6,11 @@ from datetime import date, datetime
 
 OPEN_METEO_URL = "https://api.open-meteo.com/v1/forecast"
 
-# Daypart -> hours it covers (local time)
+# Daypart -> hours it covers (local time). Hours outside every range are ignored.
+# The image shows the Morning daypart only — kept narrow at 09:00–11:00.
 DAYPART_HOURS = {
     0: range(0, 6),    # Night   00:00–05:59
-    1: range(6, 12),   # Morning 06:00–11:59
+    1: range(9, 12),   # Morning 09:00–11:00
     2: range(12, 18),  # Day     12:00–17:59
     3: range(18, 24),  # Evening 18:00–23:59
 }
@@ -80,6 +81,8 @@ def _aggregate(hourly: dict) -> list[DayForecast]:
     buckets: dict[date, dict[int, dict]] = {}
     for i, ts in enumerate(times):
         dp = _which_daypart(ts.hour)
+        if dp is None:  # hour not covered by any daypart -> ignore
+            continue
         b = buckets.setdefault(ts.date(), {}).setdefault(
             dp, {"temps": [], "precip": 0.0, "gust": 0.0, "codes": []}
         )
@@ -111,11 +114,11 @@ def _aggregate(hourly: dict) -> list[DayForecast]:
     return result
 
 
-def _which_daypart(hour: int) -> int:
+def _which_daypart(hour: int) -> int | None:
     for dp, hours in DAYPART_HOURS.items():
         if hour in hours:
             return dp
-    return 0
+    return None
 
 
 def _dominant_icon(codes: list[int]) -> str:

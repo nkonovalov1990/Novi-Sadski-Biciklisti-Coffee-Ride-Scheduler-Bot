@@ -8,7 +8,8 @@ Commands:
               Railway *cron* deployment instead of `serve`. Point cron at this.
   post        Post the forecast + poll right now to TELEGRAM_CHAT_ID (CLI).
   close-due   Close polls past their window now (without posting).
-  preview     Render the forecast image to a local PNG (no Telegram needed).
+  preview     Preview without Telegram: --text / --table print to stdout, no
+              flag renders the legacy PNG. Add --sample for offline data.
 """
 from __future__ import annotations
 
@@ -62,12 +63,13 @@ def main(argv: list[str]) -> int:
 
 
 def _preview(args: list[str]) -> int:
-    """Render an image to disk. Uses live Open-Meteo data unless --sample."""
-    out = "forecast_preview.png"
+    """Preview the forecast without Telegram.
+
+    Default renders the PNG image to disk. With --text or --table, prints the
+    text/markdown message to stdout instead. Add --sample to use offline data.
+    """
     lang = os.environ.get("IMAGE_LANG", "en")
     city = os.environ.get("CITY_NAME", "Novi Sad")
-
-    from .render import render_forecast
 
     if "--sample" in args:
         from .sample import sample_days
@@ -80,9 +82,18 @@ def _preview(args: list[str]) -> int:
             os.environ.get("TIMEZONE", "Europe/Belgrade"),
         )
 
-    with open(out, "wb") as fh:
-        fh.write(render_forecast(days, city, lang))
-    print(f"Wrote {out} ({len(days)} days, lang={lang})")
+    if "--text" in args:
+        from .text_render import render_morning_text
+        print(render_morning_text(days, lang))
+    elif "--table" in args:
+        from .text_render import render_morning_rich_html
+        print(render_morning_rich_html(days, lang))
+    else:
+        from .render import render_forecast
+        out = "forecast_preview.png"
+        with open(out, "wb") as fh:
+            fh.write(render_forecast(days, city, lang))
+        print(f"Wrote {out} ({len(days)} days, lang={lang})")
     return 0
 
 
