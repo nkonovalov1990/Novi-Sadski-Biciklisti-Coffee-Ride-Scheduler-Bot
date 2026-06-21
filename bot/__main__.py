@@ -1,12 +1,12 @@
 """CLI entrypoint:  python -m bot <command>
 
 Commands:
-  tick        Hourly job (Railway cron): post once/week at the scheduled hour,
-              and close any poll older than POLL_OPEN_HOURS. This is the one
-              you point Railway's cron at (e.g. schedule "0 * * * *").
-  post        Post the forecast + poll right now (manual trigger / testing).
-  listen      Run a bot that responds to /forecast, /closepoll, /ping in chat.
-              Use this to test manually from a group. Long-running process.
+  serve       Run the bot as an always-on service: respond to chat commands
+              (/forecast, /weather, /poll, …) AND do the weekly post + 24h poll
+              close on schedule. This is the recommended Railway deployment.
+  tick        One-shot scheduled pass (post if due + close due polls). For a
+              Railway *cron* deployment instead of `serve`. Point cron at this.
+  post        Post the forecast + poll right now to TELEGRAM_CHAT_ID (CLI).
   close-due   Close polls past their window now (without posting).
   preview     Render the forecast image to a local PNG (no Telegram needed).
 """
@@ -43,16 +43,16 @@ def main(argv: list[str]) -> int:
     if cmd == "preview":
         return _preview(argv[1:])
 
-    from .app import run_close_due, run_listen, run_post_now, run_tick
+    from .app import run_close_due, run_post_now, run_serve, run_tick
     from .config import Config
 
     cfg = Config.from_env()
-    if cmd == "tick":
+    if cmd in ("serve", "listen"):
+        run_serve(cfg)
+    elif cmd == "tick":
         run_tick(cfg)
     elif cmd == "post":
         run_post_now(cfg)
-    elif cmd == "listen":
-        run_listen(cfg)
     elif cmd == "close-due":
         run_close_due(cfg)
     else:

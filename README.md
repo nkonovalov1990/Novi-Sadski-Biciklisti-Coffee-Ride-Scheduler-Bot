@@ -5,7 +5,8 @@ choose, it posts a generated **7-day weather forecast image for Novi Sad** and t
 **poll** asking when to go for coffee. The poll auto-closes after 24 hours (results stay
 visible).
 
-Code lives on GitHub, runs on **Railway** as a scheduled (cron) job.
+It also responds to chat commands (`/forecast`, `/weather`, `/poll`) so you can trigger things
+on demand. Code lives on GitHub, runs on **Railway** as an always-on service.
 
 ![preview](docs/preview.png)
 
@@ -50,15 +51,22 @@ Your spec asked for two things the Telegram **Bot API simply cannot do**:
 
 ## How scheduling works
 
-Railway cron runs in **UTC** and can't follow daylight-saving time. To keep "Monday 09:00
-**Belgrade**" correct year-round, the cron fires **every hour** and the bot decides what to do:
+The bot runs as **one always-on process** (`python -m bot serve`) that does two things at once:
 
-- It posts **only** when the local (`TIMEZONE`) time matches `POST_WEEKDAY` + `POST_HOUR`,
-  and only once per ISO week (dedup via the state DB).
-- On **every** run it also closes any poll older than `POLL_OPEN_HOURS`.
+- **Listens for commands** in chat (`/forecast`, `/weather`, `/poll`, …) and replies instantly.
+- **Watches the schedule**: once a minute it checks the local (`TIMEZONE`) time and posts the
+  weekly forecast + poll when it matches `POST_WEEKDAY` + `POST_HOUR` (once per ISO week, dedup
+  via the state DB), and closes any poll older than `POLL_OPEN_HOURS`.
 
-Change the schedule any time by editing the `POST_WEEKDAY` / `POST_HOUR` env vars — no need to
-touch Railway's cron expression.
+Because the bot keeps its own clock in `TIMEZONE`, the schedule is **DST-safe** — "Monday 09:00
+Belgrade" stays correct year-round. Change it any time via the `POST_WEEKDAY` / `POST_HOUR` env
+vars.
+
+> **Why always-on?** A Telegram bot only reacts to commands while a backend is running
+> (long-polling or a webhook) — BotFather just registers the bot, it doesn't run your logic.
+> So to have commands work anytime, the process must stay up. A long-poll loop is cheap (it
+> mostly sleeps waiting on Telegram). If you'd rather not run anything 24/7, see
+> [Cron-only alternative](#cron-only-alternative) below.
 
 ---
 
@@ -77,21 +85,26 @@ touch Railway's cron expression.
 ### 3. Deploy on Railway
 1. Push this repo to GitHub.
 2. On [Railway](https://railway.app): **New Project → Deploy from GitHub repo**.
-3. Railway reads `railway.json` (cron `0 * * * *`, start `python -m bot tick`) and
-   `nixpacks.toml` (installs DejaVu fonts).
+3. Railway reads `railway.json` (start `python -m bot serve`) and `nixpacks.toml`
+   (installs DejaVu fonts).
 4. **Variables** — set at least:
    - `TELEGRAM_BOT_TOKEN`
    - `TELEGRAM_CHAT_ID`
    - `DATA_DIR=/data`
-   - (optional) `POST_WEEKDAY`, `POST_HOUR`, `POLL_QUESTION`, etc. — see `.env.example`.
+   - (optional) `POST_WEEKDAY`, `POST_HOUR`, `POLL_QUESTION`, `ADMIN_USER_IDS`, … — see `.env.example`.
 5. **Add a Volume** (Service → *Settings → Volumes*) mounted at **`/data`**. This keeps the
-   weekly-dedup and open-poll state between cron runs so the 24h close works.
+   weekly-dedup and open-poll state across restarts so the 24h close survives a redeploy.
 
-That's it. Every hour Railway runs the job; it stays quiet until your scheduled slot, posts,
-then later closes the poll.
+That's it — the bot stays up, answers commands, and posts on schedule.
 
-> **Test it immediately:** in Railway, run a one-off `python -m bot post` (or change
-> `startCommand` temporarily) to force a post without waiting for the schedule.
+> **Test immediately:** send `/forecast` in any chat the bot is in. No waiting for the schedule.
+
+#### Cron-only alternative
+
+If you don't want an always-on process (and don't need interactive commands), set the
+`startCommand` to `python -m bot tick` and add a **Cron Schedule** of `0 * * * *` in the
+service settings. The hourly job posts at your slot and closes due polls, but won't respond to
+chat commands. The Volume is still required.
 
 ---
 
@@ -114,53 +127,49 @@ All via environment variables (see [`.env.example`](.env.example)):
 | `POLL_OPEN_HOURS` | `24` | hours before the bot closes the poll |
 | `IMAGE_LANG` | `en` | image label language (`en`/`ru`/`sr`) |
 | `DATA_DIR` | `./data` | where the SQLite state file lives (use `/data` on Railway) |
+| `ADMIN_USER_IDS` | *(empty)* | comma-separated user IDs allowed to run commands; empty = anyone |
 
 ---
 
-## Commands
+## Chat commands
+
+Once the bot is running (`serve`), send these in any chat it's a member of (in groups make it
+admin, or use `/cmd@YourBot`). Posts land in **the chat the command came from**, so a test group
+stays isolated from your production chat:
+
+| Command | What it does |
+|---|---|
+| `/forecast` | Forecast image **+ poll** (the full real post) |
+| `/weather` | **Only** the forecast image |
+| `/poll` | **Only** an example coffee poll (for testing) |
+| `/closepoll` | Closes any poll past `POLL_OPEN_HOURS` now |
+| `/chatid` | Replies with the chat's id (handy for `TELEGRAM_CHAT_ID`) |
+| `/ping` | Replies `pong` |
+| `/help` | Lists commands |
+
+Restrict who may trigger commands with `ADMIN_USER_IDS` (comma-separated user IDs); leave empty
+to allow anyone in the chat (fine for a private test group). `/chatid` is always allowed.
+
+## CLI commands
 
 ```bash
-python -m bot tick        # hourly job: post if scheduled + close due polls (Railway uses this)
-python -m bot post        # force a post into TELEGRAM_CHAT_ID now (CLI)
-python -m bot listen      # interactive: respond to /forecast etc. in chat (manual testing)
+python -m bot serve       # always-on: chat commands + weekly schedule (Railway uses this)
+python -m bot tick        # one-shot scheduled pass (for a cron deployment instead of serve)
+python -m bot post        # force a post into TELEGRAM_CHAT_ID now
 python -m bot close-due   # close any polls past POLL_OPEN_HOURS now
 python -m bot preview          # render the live forecast image to forecast_preview.png
 python -m bot preview --sample # render from built-in sample data (no network)
 ```
-
-## Testing manually from a Telegram group
-
-Run the bot in **listen** mode and trigger it with commands — handy for a throwaway test group
-before going live:
-
-```bash
-python -m bot listen
-```
-
-Then in the chat (the bot must be a member; in groups make it admin or use `/cmd@YourBot`):
-
-| Command | What it does |
-|---|---|
-| `/forecast` | Builds and posts the forecast image **+ poll into that same chat** |
-| `/closepoll` | Closes any poll past `POLL_OPEN_HOURS` now |
-| `/ping` | Replies `pong` (health check) |
-| `/help` | Lists commands |
-
-Because the post lands in **the chat the command came from**, you can test freely in a test
-group without touching your production group. Restrict who may trigger it with
-`ADMIN_USER_IDS` (comma-separated user IDs); leave it empty to allow anyone in the chat.
-
-`listen` is a long-running process meant for testing — production posting is the scheduled
-`tick` cron. You can run `listen` locally, or temporarily set Railway's `startCommand` to
-`python -m bot listen` (and remove `cronSchedule`) on a separate test service if you want it
-always reachable.
 
 ## Local development
 
 ```bash
 python -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
-cp .env.example .env        # fill in token + chat id
+cp .env.example .env        # fill in token (chat id optional for command testing)
 python -m bot preview --sample   # see the image without any secrets
-python -m bot post               # post for real once .env is filled
+python -m bot serve              # run the bot, then send /forecast in your test chat
 ```
+
+Run `serve` locally and the bot will answer your commands in Telegram while your laptop is on —
+good for a quick test before deploying to Railway for 24/7.
