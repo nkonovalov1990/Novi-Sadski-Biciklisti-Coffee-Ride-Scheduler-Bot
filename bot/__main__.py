@@ -68,7 +68,7 @@ def _preview(args: list[str]) -> int:
     Default renders the PNG image to disk. With --text or --table, prints the
     text/markdown message to stdout instead. Add --sample to use offline data.
     """
-    lang = os.environ.get("IMAGE_LANG", "en")
+    lang = os.environ.get("IMAGE_LANG", "ru")
     city = os.environ.get("CITY_NAME", "Novi Sad")
 
     if "--sample" in args:

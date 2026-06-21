@@ -46,7 +46,7 @@ class Config:
             ),
             poll_options=[o.strip() for o in _get("POLL_OPTIONS", "").split(",") if o.strip()],
             poll_open_hours=int(_get("POLL_OPEN_HOURS", "24")),
-            image_lang=_get("IMAGE_LANG", "en").lower(),
+            image_lang=_get("IMAGE_LANG", "ru").lower(),
             data_dir=_get("DATA_DIR", "./data"),
             admin_user_ids=[
                 int(x) for x in _get("ADMIN_USER_IDS", "").replace(" ", "").split(",") if x

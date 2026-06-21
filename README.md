@@ -17,14 +17,14 @@ trigger things on demand. Code lives on GitHub, runs on **Railway** as an always
 
    ```
    Утренний прогноз
-   Пн ☀️ +28°C 💧0,0mm 💨4m/s
-   Вт ☀️ +30°C 💧0,0mm 💨4m/s
-   Ср 🌧️ +29°C 💧1,0mm 💨4m/s
+   Пн ☀️ +28°C 💧0,0мм 💨4м/с
+   Вт ☀️ +30°C 💧0,0мм 💨4м/с
+   Ср 🌧️ +29°C 💧1,0мм 💨4м/с
    ```
 
    Data comes from [Open-Meteo](https://open-meteo.com/) (free, no API key). Posted on Monday
    (the default schedule), the rows run Monday → Sunday. Language follows `IMAGE_LANG`
-   (set `IMAGE_LANG=ru` for the Russian output above).
+   (default `ru`; set `IMAGE_LANG=en` for English weekdays/units).
 
    - A **native table view** (real `<table>` via `sendRichMessage`, Bot API 10.1) is available
      via the `/table` command — see the [note on tables](#a-note-on-tables) below.
@@ -145,7 +145,7 @@ All via environment variables (see [`.env.example`](.env.example)):
 | `POLL_QUESTION` | *Когда кафа?…* | poll title |
 | `POLL_OPTIONS` | *Вторник, Среда, Четверг, Пятница* | comma-separated answer options |
 | `POLL_OPEN_HOURS` | `24` | hours before the bot closes the poll |
-| `IMAGE_LANG` | `en` | image label language (`en`/`ru`/`sr`) |
+| `IMAGE_LANG` | `ru` | forecast language: weekdays, units, labels (`ru`/`en`/`sr`) |
 | `DATA_DIR` | `./data` | where the SQLite state file lives (use `/data` on Railway) |
 | `ADMIN_USER_IDS` | *(empty)* | comma-separated user IDs allowed to run commands; empty = anyone |
 

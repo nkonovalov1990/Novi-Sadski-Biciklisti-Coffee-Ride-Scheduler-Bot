@@ -46,7 +46,9 @@ def render_morning_text(days: list[DayForecast], lang: str = "en") -> str:
     """HTML message: bold title + a <pre> monospace block, one line per day."""
     lang = i18n.lang_or_default(lang)
     weekdays = i18n.WEEKDAYS[lang]
-    title = i18n.LABELS[lang]["morning_note"]
+    L = i18n.LABELS[lang]
+    title = L["morning_note"]
+    u_mm, u_ms = L["unit_mm"], L["unit_ms"]
 
     lines = []
     for day in days:
@@ -56,7 +58,7 @@ def render_morning_text(days: list[DayForecast], lang: str = "en") -> str:
         name = weekdays[day.day.weekday()]
         temp = f"{m.temp:+d}".rjust(3) + "°C"   # align the numeric part
         lines.append(
-            f"{name} {_emoji(m.icon)} {temp} 💧{_mm(m.precip_mm)}mm 💨{m.gust_ms}m/s"
+            f"{name} {_emoji(m.icon)} {temp} 💧{_mm(m.precip_mm)}{u_mm} 💨{m.gust_ms}{u_ms}"
         )
     body = html.escape("\n".join(lines))
     return f"<b>{html.escape(title)}</b>\n<pre>{body}</pre>"
