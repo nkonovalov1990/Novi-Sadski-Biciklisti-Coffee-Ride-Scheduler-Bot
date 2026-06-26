@@ -25,6 +25,8 @@ class Config:
     poll_question: str
     poll_options: list[str]
     poll_open_hours: int
+    coffee_enabled: bool
+    coffee_hour: int
     image_lang: str
     data_dir: str
     admin_user_ids: list[int]
@@ -46,6 +48,8 @@ class Config:
             ),
             poll_options=[o.strip() for o in _get("POLL_OPTIONS", "").split(",") if o.strip()],
             poll_open_hours=int(_get("POLL_OPEN_HOURS", "24")),
+            coffee_enabled=_get("COFFEE_ENABLED", "true").lower() in ("1", "true", "yes"),
+            coffee_hour=int(_get("COFFEE_HOUR", "20")),
             image_lang=_get("IMAGE_LANG", "ru").lower(),
             data_dir=_get("DATA_DIR", "./data"),
             admin_user_ids=[

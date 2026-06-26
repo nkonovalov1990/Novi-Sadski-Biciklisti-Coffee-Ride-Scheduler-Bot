@@ -8,6 +8,42 @@ WEEKDAYS = {
     "sr": ["Pon", "Uto", "Sre", "Čet", "Pet", "Sub", "Ned"],
 }
 
+# Full weekday names (used to map poll-option text back to a weekday)
+WEEKDAYS_FULL = {
+    "en": ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"],
+    "ru": ["Понедельник", "Вторник", "Среда", "Четверг", "Пятница", "Суббота", "Воскресенье"],
+    "sr": ["Ponedeljak", "Utorak", "Sreda", "Četvrtak", "Petak", "Subota", "Nedelja"],
+}
+
+# Coffee announcement phrasing: word + per-weekday "<preposition><day>" (accusative)
+COFFEE = {
+    "en": {"word": "Coffee", "days": [
+        "on Monday", "on Tuesday", "on Wednesday", "on Thursday",
+        "on Friday", "on Saturday", "on Sunday"]},
+    "ru": {"word": "Кофе", "days": [
+        "в понедельник", "во вторник", "в среду", "в четверг",
+        "в пятницу", "в субботу", "в воскресенье"]},
+    "sr": {"word": "Kafa", "days": [
+        "u ponedeljak", "u utorak", "u sredu", "u četvrtak",
+        "u petak", "u subotu", "u nedelju"]},
+}
+
+
+def name_to_weekday(text: str) -> int | None:
+    """Map a poll-option text (full or abbreviated day name, any language) to 0..6."""
+    key = text.strip().lower()
+    for table in (WEEKDAYS_FULL, WEEKDAYS):
+        for names in table.values():
+            for i, name in enumerate(names):
+                if name.lower() == key:
+                    return i
+    return None
+
+
+def coffee_text(weekday: int, lang: str) -> str:
+    c = COFFEE[lang_or_default(lang)]
+    return f"☕ {c['word']} {c['days'][weekday]}"
+
 # Month names indexed by month number (1..12); index 0 unused
 MONTHS = {
     "en": ["", "Jan", "Feb", "Mar", "Apr", "May", "Jun",

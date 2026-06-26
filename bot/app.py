@@ -3,9 +3,10 @@ from __future__ import annotations
 
 import logging
 import time
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
+from . import i18n
 from .config import Config
 from .store import Store
 from .telegram_api import TelegramClient
@@ -67,18 +68,63 @@ def post_poll_only(cfg: Config, tg: TelegramClient, store: Store, now: datetime,
     log.info("Sent poll only msg_id=%s -> chat %s", poll_msg["message_id"], target)
 
 
-def close_due_polls(cfg: Config, tg: TelegramClient, store: Store, now: datetime) -> None:
-    cutoff = timedelta(hours=cfg.poll_open_hours)
+def pick_winner_weekday(options: list[dict], base: date) -> int | None:
+    """From the poll's options pick the winning weekday (0..6).
+
+    Only options whose text is a day name count. Returns None if none are day
+    names or nobody voted. Ties are broken toward the nearest day on/after `base`.
+    """
+    candidates = []  # (votes, days_from_base, weekday)
+    for opt in options:
+        wd = i18n.name_to_weekday(opt.get("text", ""))
+        if wd is None:
+            continue
+        delta = (wd - base.weekday()) % 7
+        candidates.append((opt.get("voter_count", 0), delta, wd))
+    if not candidates:
+        return None
+    top_votes = max(c[0] for c in candidates)
+    if top_votes == 0:
+        return None
+    winners = [c for c in candidates if c[0] == top_votes]
+    winners.sort(key=lambda c: c[1])  # nearest day first
+    return winners[0][2]
+
+
+def process_open_polls(cfg: Config, tg: TelegramClient, store: Store, now: datetime,
+                       force: bool = False) -> None:
+    """Close polls and announce the coffee winner.
+
+    The winner is read on the **same day the poll was published**, at/after
+    COFFEE_HOUR (e.g. Monday 20:00) — we don't wait for the 24h close. Closing the
+    poll at that point yields the final vote counts via stopPoll. A poll is also
+    closed (silently) once it exceeds POLL_OPEN_HOURS as a fallback (e.g. coffee
+    disabled, or the 20:00 window was missed — no announcement then). `force`
+    closes + announces immediately (used by the /closepoll test command).
+    """
     for chat_id, message_id, created_at in store.open_polls():
-        if now - created_at < cutoff:
+        announce_window = (cfg.coffee_enabled
+                           and now.date() == created_at.date()
+                           and now.hour >= cfg.coffee_hour)
+        due_fallback = now - created_at >= timedelta(hours=cfg.poll_open_hours)
+        if not (force or announce_window or due_fallback):
             continue
         try:
-            tg.stop_poll(message_id, chat_id=chat_id)
-            log.info("Closed poll msg_id=%s in chat %s (age >= %dh)",
-                     message_id, chat_id, cfg.poll_open_hours)
-        except Exception as e:  # poll may already be closed/deleted
+            poll = tg.stop_poll(message_id, chat_id=chat_id)  # final Poll w/ vote counts
+        except Exception as e:  # already closed/deleted
             log.warning("Could not close poll %s in chat %s: %s", message_id, chat_id, e)
+            store.mark_poll_closed(chat_id, message_id)
+            continue
         store.mark_poll_closed(chat_id, message_id)
+        log.info("Closed poll msg_id=%s in chat %s", message_id, chat_id)
+
+        if cfg.coffee_enabled and (force or announce_window):
+            wd = pick_winner_weekday(poll.get("options", []), created_at.date())
+            if wd is None:
+                log.info("No coffee winner for chat %s (no votes / not day options)", chat_id)
+            else:
+                tg.send_message(i18n.coffee_text(wd, cfg.image_lang), chat_id=chat_id)
+                log.info("Announced coffee winner weekday=%d -> chat %s", wd, chat_id)
 
 
 def scheduled_pass(cfg: Config, tg: TelegramClient, store: Store, now: datetime) -> None:
@@ -88,7 +134,7 @@ def scheduled_pass(cfg: Config, tg: TelegramClient, store: Store, now: datetime)
     dedup means it fires only once even though several hourly checks may match
     (and it can catch up later that day if the bot was down at the exact hour).
     """
-    close_due_polls(cfg, tg, store, now)
+    process_open_polls(cfg, tg, store, now)
 
     if now.weekday() == cfg.post_weekday and now.hour >= cfg.post_hour:
         week_key = now.strftime("%G-W%V")
@@ -121,7 +167,7 @@ def run_close_due(cfg: Config) -> None:
     now = datetime.now(tz)
     tg = TelegramClient(cfg.bot_token, cfg.chat_id)
     store = Store(cfg.data_dir)
-    close_due_polls(cfg, tg, store, now)
+    process_open_polls(cfg, tg, store, now, force=True)
 
 
 # --- always-on worker: handles commands AND the weekly schedule in one process ---
@@ -131,7 +177,7 @@ _COMMANDS = [
     ("weather", "Forecast text only (no poll)"),
     ("table", "Rich-message table view (Bot API 10.1, test)"),
     ("poll", "Example coffee poll only (no forecast)"),
-    ("closepoll", "Close any poll older than the configured window"),
+    ("closepoll", "Close the open poll now and announce the winner (test)"),
     ("chatid", "Show this chat's id"),
     ("ping", "Check the bot is alive"),
     ("help", "Show available commands"),
@@ -143,7 +189,7 @@ _HELP = (
     "/weather — только текстовый прогноз\n"
     "/table — тестовый вид: rich-таблица (Bot API 10.1)\n"
     "/poll — только опрос (тестовый)\n"
-    "/closepoll — закрыть просроченные опросы\n"
+    "/closepoll — закрыть опрос и подвести итог (тест)\n"
     "/chatid — показать id этого чата\n"
     "/ping — проверка связи"
 )
@@ -230,8 +276,8 @@ def _handle_update(cfg, tg, store, tz, upd) -> None:
         elif cmd in ("poll", "testpoll"):
             post_poll_only(cfg, tg, store, datetime.now(tz), chat_id=chat_id)
         elif cmd == "closepoll":
-            close_due_polls(cfg, tg, store, datetime.now(tz))
-            tg.send_message("✅ Просроченные опросы закрыты.", chat_id=chat_id)
+            process_open_polls(cfg, tg, store, datetime.now(tz), force=True)
+            tg.send_message("✅ Опрос закрыт, итог подведён.", chat_id=chat_id)
         elif cmd == "ping":
             tg.send_message("pong ✅", chat_id=chat_id)
         elif cmd in ("help", "start"):

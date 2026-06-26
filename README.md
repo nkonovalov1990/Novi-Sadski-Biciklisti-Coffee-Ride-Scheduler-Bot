@@ -36,7 +36,16 @@ trigger things on demand. Code lives on GitHub, runs on **Railway** as an always
    - **Multiple answers allowed**
    - **Re-voting allowed** (default Telegram behaviour for regular polls)
    - Fixed options: **Вторник, Среда, Четверг, Пятница** (configurable via `POLL_OPTIONS`)
-   - **Closed automatically after 24h**; results remain visible after closing
+   - Results stay visible after the poll is closed.
+
+3. **Coffee result** — on the **same day the poll was published** (Monday) at `COFFEE_HOUR`
+   (default 20:00) the bot reads the vote counts, picks the winning day, and posts e.g.
+   *«☕ Кофе во вторник»*. It does **not** wait for the next day.
+   - Reading the result also **closes the poll** at that point (stopPoll returns the counts).
+   - **Ties** are broken toward the **nearest** day.
+   - If **nobody voted**, nothing is posted (the poll is still closed).
+   - Disable with `COFFEE_ENABLED=false` — then the poll instead just auto-closes after
+     `POLL_OPEN_HOURS` (24h) with no announcement. Works only while options are day names.
 
 ---
 
@@ -148,6 +157,8 @@ All via environment variables (see [`.env.example`](.env.example)):
 | `POLL_QUESTION` | *Когда кафа?…* | poll title |
 | `POLL_OPTIONS` | *Вторник, Среда, Четверг, Пятница* | comma-separated answer options |
 | `POLL_OPEN_HOURS` | `24` | hours before the bot closes the poll |
+| `COFFEE_ENABLED` | `true` | announce the winning day after the poll closes |
+| `COFFEE_HOUR` | `20` | hour of day to post the «Кофе во …» message |
 | `IMAGE_LANG` | `ru` | forecast language: weekdays, units, labels (`ru`/`en`/`sr`) |
 | `DATA_DIR` | `./data` | where the SQLite state file lives (use `/data` on Railway) |
 | `ADMIN_USER_IDS` | *(empty)* | comma-separated user IDs allowed to run commands; empty = anyone |
