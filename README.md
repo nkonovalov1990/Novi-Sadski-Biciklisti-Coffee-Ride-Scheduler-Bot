@@ -46,6 +46,7 @@ trigger things on demand. Code lives on GitHub, runs on **Railway** as an always
    - If **nobody voted**, nothing is posted (the poll is still closed).
    - Disable with `COFFEE_ENABLED=false` — then the poll instead just auto-closes after
      `POLL_OPEN_HOURS` (24h) with no announcement. Works only while options are day names.
+   - Can be cancelled for the week with `/cancel` (see [Chat commands](#chat-commands)).
 
 ---
 
@@ -177,13 +178,21 @@ stays isolated from your production chat:
 | `/weather` | **Only** the forecast text |
 | `/table` | Native **table** view (real `<table>` via `sendRichMessage`, test) |
 | `/poll` | **Only** an example coffee poll (for testing) |
-| `/closepoll` | Closes any poll past `POLL_OPEN_HOURS` now |
+| `/closepoll` | Close the open poll now and announce the winner (test) |
+| `/cancel` | Cancel this week's coffee — the result isn't published (see below) |
 | `/chatid` | Replies with the chat's id (handy for `TELEGRAM_CHAT_ID`) |
 | `/ping` | Replies `pong` |
 | `/help` | Lists commands |
 
 Restrict who may trigger commands with `ADMIN_USER_IDS` (comma-separated user IDs); leave empty
 to allow anyone in the chat (fine for a private test group). `/chatid` is always allowed.
+
+**Cancelling a week** — `/cancel` (the full name `/cancel-publication-of-voting-results` also
+works as typed text) cancels the current week's coffee: it closes the poll so the Monday-20:00
+result **isn't published**, and posts «❌ Кофе на этой неделе отменён». If the result was already
+published, the cancellation notice overrides it. Run again → «уже отменён»; no poll this week →
+«нет активного опроса». Note: Telegram's command menu only lists names ≤32 chars made of
+`a-z0-9_`, so the long hyphenated name can't autocomplete — `/cancel` is the menu entry.
 
 ## CLI commands
 

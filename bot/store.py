@@ -33,10 +33,15 @@ class Store:
                     message_id INTEGER NOT NULL,
                     created_at TEXT NOT NULL,
                     closed     INTEGER NOT NULL DEFAULT 0,
+                    cancelled  INTEGER NOT NULL DEFAULT 0,
                     PRIMARY KEY (chat_id, message_id)
                 );
                 """
             )
+            # migrate older DBs that predate the 'cancelled' column
+            cols = [r[1] for r in c.execute("PRAGMA table_info(polls)")]
+            if "cancelled" not in cols:
+                c.execute("ALTER TABLE polls ADD COLUMN cancelled INTEGER NOT NULL DEFAULT 0")
             c.commit()
 
     # ---- weekly post dedup ----
@@ -77,6 +82,28 @@ class Store:
         with closing(self._conn()) as c:
             c.execute(
                 "UPDATE polls SET closed = 1 WHERE chat_id = ? AND message_id = ?",
+                (chat_id, message_id),
+            )
+            c.commit()
+
+    def latest_poll(self, chat_id: int) -> tuple[int, datetime, int, int] | None:
+        """Most recent poll for a chat: (message_id, created_at, closed, cancelled)."""
+        with closing(self._conn()) as c:
+            row = c.execute(
+                "SELECT message_id, created_at, closed, cancelled FROM polls "
+                "WHERE chat_id = ? ORDER BY created_at DESC LIMIT 1",
+                (chat_id,),
+            ).fetchone()
+        if not row:
+            return None
+        mid, ts, closed, cancelled = row
+        return mid, datetime.fromisoformat(ts), closed, cancelled
+
+    def mark_poll_cancelled(self, chat_id: int, message_id: int) -> None:
+        with closing(self._conn()) as c:
+            c.execute(
+                "UPDATE polls SET closed = 1, cancelled = 1 "
+                "WHERE chat_id = ? AND message_id = ?",
                 (chat_id, message_id),
             )
             c.commit()

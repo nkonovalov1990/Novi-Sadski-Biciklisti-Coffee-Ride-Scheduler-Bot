@@ -75,6 +75,9 @@ LABELS = {
         "col_precip": "Precip, mm",
         "col_wind": "Wind, m/s",
         "source": "Source: Open-Meteo",
+        "coffee_cancelled": "❌ No coffee this week",
+        "coffee_cancel_none": "There's no active poll to cancel right now.",
+        "coffee_cancel_already": "Coffee is already cancelled this week.",
     },
     "ru": {
         "title": "Погода в {city} на 7 дней",
@@ -90,6 +93,9 @@ LABELS = {
         "col_precip": "Осадки, мм",
         "col_wind": "Ветер, м/с",
         "source": "Источник: Open-Meteo",
+        "coffee_cancelled": "❌ Кофе на этой неделе отменён",
+        "coffee_cancel_none": "Сейчас нет активного опроса для отмены.",
+        "coffee_cancel_already": "Кофе на этой неделе уже отменён.",
     },
     "sr": {
         "title": "Vreme u {city} — 7 dana",
@@ -105,6 +111,9 @@ LABELS = {
         "col_precip": "Padav., mm",
         "col_wind": "Vetar, m/s",
         "source": "Izvor: Open-Meteo",
+        "coffee_cancelled": "❌ Nema kafe ove nedelje",
+        "coffee_cancel_none": "Trenutno nema aktivne ankete za otkazivanje.",
+        "coffee_cancel_already": "Kafa je već otkazana ove nedelje.",
     },
 }
 

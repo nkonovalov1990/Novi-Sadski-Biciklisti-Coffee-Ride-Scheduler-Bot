@@ -127,6 +127,32 @@ def process_open_polls(cfg: Config, tg: TelegramClient, store: Store, now: datet
                 log.info("Announced coffee winner weekday=%d -> chat %s", wd, chat_id)
 
 
+def cancel_coffee(cfg: Config, tg: TelegramClient, store: Store, now: datetime,
+                  chat_id: int) -> None:
+    """Cancel this week's coffee: suppress the not-yet-published result (by closing the
+    poll) and post a cancellation notice. If already published, the notice overrides it."""
+    lang = cfg.image_lang
+    latest = store.latest_poll(chat_id)
+    if latest is None or latest[1].strftime("%G-W%V") != now.strftime("%G-W%V"):
+        tg.send_message(i18n.LABELS[i18n.lang_or_default(lang)]["coffee_cancel_none"],
+                        chat_id=chat_id)
+        return
+    message_id, _created_at, closed, cancelled = latest
+    if cancelled:
+        tg.send_message(i18n.LABELS[i18n.lang_or_default(lang)]["coffee_cancel_already"],
+                        chat_id=chat_id)
+        return
+    if not closed:  # poll still open -> close it so the 20:00 result is suppressed
+        try:
+            tg.stop_poll(message_id, chat_id=chat_id)
+        except Exception as e:
+            log.warning("Could not close poll %s in chat %s on cancel: %s",
+                        message_id, chat_id, e)
+    store.mark_poll_cancelled(chat_id, message_id)
+    tg.send_message(i18n.LABELS[i18n.lang_or_default(lang)]["coffee_cancelled"], chat_id=chat_id)
+    log.info("Coffee cancelled for chat %s (poll msg_id=%s)", chat_id, message_id)
+
+
 def scheduled_pass(cfg: Config, tg: TelegramClient, store: Store, now: datetime) -> None:
     """Close due polls, and post once/week on the scheduled day at/after the hour.
 
@@ -178,6 +204,7 @@ _COMMANDS = [
     ("table", "Rich-message table view (Bot API 10.1, test)"),
     ("poll", "Example coffee poll only (no forecast)"),
     ("closepoll", "Close the open poll now and announce the winner (test)"),
+    ("cancel", "Cancel this week's coffee — the result won't be published"),
     ("chatid", "Show this chat's id"),
     ("ping", "Check the bot is alive"),
     ("help", "Show available commands"),
@@ -190,6 +217,7 @@ _HELP = (
     "/table — тестовый вид: rich-таблица (Bot API 10.1)\n"
     "/poll — только опрос (тестовый)\n"
     "/closepoll — закрыть опрос и подвести итог (тест)\n"
+    "/cancel — отменить кофе на эту неделю (итог не публикуется)\n"
     "/chatid — показать id этого чата\n"
     "/ping — проверка связи"
 )
@@ -278,6 +306,8 @@ def _handle_update(cfg, tg, store, tz, upd) -> None:
         elif cmd == "closepoll":
             process_open_polls(cfg, tg, store, datetime.now(tz), force=True)
             tg.send_message("✅ Опрос закрыт, итог подведён.", chat_id=chat_id)
+        elif cmd in ("cancel", "cancel-publication-of-voting-results", "cancelcoffee"):
+            cancel_coffee(cfg, tg, store, datetime.now(tz), chat_id)
         elif cmd == "ping":
             tg.send_message("pong ✅", chat_id=chat_id)
         elif cmd in ("help", "start"):
