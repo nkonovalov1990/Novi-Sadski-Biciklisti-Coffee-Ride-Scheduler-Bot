@@ -149,7 +149,7 @@ def cancel_coffee(cfg: Config, tg: TelegramClient, store: Store, now: datetime,
             log.warning("Could not close poll %s in chat %s on cancel: %s",
                         message_id, chat_id, e)
     store.mark_poll_cancelled(chat_id, message_id)
-    tg.send_message(i18n.LABELS[i18n.lang_or_default(lang)]["coffee_cancelled"], chat_id=chat_id)
+    # no public notice — cancellation is silent by request
     log.info("Coffee cancelled for chat %s (poll msg_id=%s)", chat_id, message_id)
 
 
@@ -209,6 +209,14 @@ _COMMANDS = [
     ("ping", "Check the bot is alive"),
     ("help", "Show available commands"),
 ]
+
+# Every command token (incl. aliases) the bot acts on — used to decide whether to
+# delete the triggering command message.
+_KNOWN_COMMANDS = {
+    "forecast", "post", "weather", "text", "table", "md", "poll", "testpoll",
+    "closepoll", "cancel", "cancel-publication-of-voting-results", "cancelcoffee",
+    "chatid", "ping", "help", "start",
+}
 
 _HELP = (
     "🚲☕ <b>Coffee Ride bot</b>\n"
@@ -283,6 +291,14 @@ def _handle_update(cfg, tg, store, tz, upd) -> None:
     chat_id = msg["chat"]["id"]
     user_id = (msg.get("from") or {}).get("id")
     cmd = text.split()[0].lstrip("/").split("@")[0].lower()
+
+    # Delete the triggering command message (needs admin "delete messages" right in
+    # groups). Best-effort: failure must not block the command.
+    if cmd in _KNOWN_COMMANDS and msg.get("message_id") is not None:
+        try:
+            tg.delete_message(msg["message_id"], chat_id=chat_id)
+        except Exception as e:
+            log.debug("Could not delete command message in chat %s: %s", chat_id, e)
 
     if cmd == "chatid":  # harmless, allow for everyone
         tg.send_message(f"Chat id: <code>{chat_id}</code>", chat_id=chat_id)

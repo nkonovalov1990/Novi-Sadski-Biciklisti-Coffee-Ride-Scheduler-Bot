@@ -109,7 +109,7 @@ vars.
 ### 1. Create the bot
 1. Talk to [@BotFather](https://t.me/BotFather) → `/newbot` → copy the **token**.
 2. Add the bot to your group and make it an **admin** (simplest way to guarantee it can post
-   photos and polls).
+   photos and polls; also grant **"Delete messages"** so it can clean up command messages).
 
 ### 2. Find the chat ID
 1. Add the bot to the group and send any message there.
@@ -187,12 +187,16 @@ stays isolated from your production chat:
 Restrict who may trigger commands with `ADMIN_USER_IDS` (comma-separated user IDs); leave empty
 to allow anyone in the chat (fine for a private test group). `/chatid` is always allowed.
 
+After handling a recognized command the bot **deletes the command message** to keep the chat
+tidy. In groups this requires the bot to be an **admin with the "Delete messages" permission**
+(`can_delete_messages`); without it the command still works, the message just isn't removed.
+
 **Cancelling a week** — `/cancel` (the full name `/cancel-publication-of-voting-results` also
-works as typed text) cancels the current week's coffee: it closes the poll so the Monday-20:00
-result **isn't published**, and posts «❌ Кофе на этой неделе отменён». If the result was already
-published, the cancellation notice overrides it. Run again → «уже отменён»; no poll this week →
-«нет активного опроса». Note: Telegram's command menu only lists names ≤32 chars made of
-`a-z0-9_`, so the long hyphenated name can't autocomplete — `/cancel` is the menu entry.
+works as typed text) cancels the current week's coffee: it **silently** closes the poll so the
+Monday-20:00 result **isn't published** (no public notice is sent). Run again → «уже отменён»;
+no poll this week → «нет активного опроса». Note: if the result was already published, cancelling
+can't unsend it. Telegram's command menu only lists names ≤32 chars made of `a-z0-9_`, so the
+long hyphenated name can't autocomplete — `/cancel` is the menu entry.
 
 ## CLI commands
 

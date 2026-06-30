@@ -71,6 +71,12 @@ class TelegramClient:
             data["parse_mode"] = parse_mode
         return self._post("sendMessage", data=data)
 
+    def delete_message(self, message_id: int, chat_id: str | int | None = None) -> dict:
+        return self._post("deleteMessage", data={
+            "chat_id": chat_id or self.chat_id,
+            "message_id": message_id,
+        })
+
     def get_updates(self, offset: int | None = None, timeout: int = 30) -> list[dict]:
         params = {"timeout": timeout, "allowed_updates": json.dumps(["message"])}
         if offset is not None:
