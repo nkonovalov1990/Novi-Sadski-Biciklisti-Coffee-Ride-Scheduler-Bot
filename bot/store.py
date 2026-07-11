@@ -1,7 +1,7 @@
-"""Tiny SQLite state: weekly-post dedup + open polls awaiting their 24h close.
+"""Tiny SQLite state: weekly-post dedup + open polls awaiting close/announcement.
 
-On Railway, mount a Volume at DATA_DIR so this state survives between cron runs.
-If the path is ephemeral the bot still posts; only dedup and auto-close degrade.
+On Railway, mount a Volume at DATA_DIR so this state survives restarts. If the
+path is ephemeral the bot still posts; only dedup and poll closing degrade.
 """
 from __future__ import annotations
 
@@ -71,10 +71,13 @@ class Store:
             c.commit()
 
     def open_polls(self) -> list[tuple[int, int, datetime]]:
-        """Returns (chat_id, message_id, created_at) for each unclosed poll."""
+        """Returns (chat_id, message_id, created_at) for each unclosed poll,
+        newest first — so when a chat somehow has several open polls, the most
+        recent one is the one that gets to announce a winner."""
         with closing(self._conn()) as c:
             rows = c.execute(
-                "SELECT chat_id, message_id, created_at FROM polls WHERE closed = 0"
+                "SELECT chat_id, message_id, created_at FROM polls "
+                "WHERE closed = 0 ORDER BY created_at DESC"
             ).fetchall()
         return [(cid, mid, datetime.fromisoformat(ts)) for cid, mid, ts in rows]
 

@@ -162,7 +162,7 @@ All via environment variables (see [`.env.example`](.env.example)):
 | `COFFEE_HOUR` | `20` | hour of day to post the «Кофе во …» message |
 | `IMAGE_LANG` | `ru` | forecast language: weekdays, units, labels (`ru`/`en`/`sr`) |
 | `DATA_DIR` | `./data` | where the SQLite state file lives (use `/data` on Railway) |
-| `ADMIN_USER_IDS` | *(empty)* | comma-separated user IDs allowed to run commands; empty = anyone |
+| `ADMIN_USER_IDS` | *(empty)* | user IDs allowed to run commands; empty = group admins (dynamic) |
 
 ---
 
@@ -184,10 +184,14 @@ stays isolated from your production chat:
 | `/ping` | Replies `pong` |
 | `/help` | Lists commands |
 
-Restrict who may trigger commands with `ADMIN_USER_IDS` (comma-separated user IDs); leave empty
-to allow anyone in the chat (fine for a private test group). `/chatid` is always allowed.
+**Commands are admin-only.** With `ADMIN_USER_IDS` set (comma-separated user IDs), only those
+users may run commands. With it empty (the default), the bot checks whether the sender is an
+**administrator of that group** (via `getChatAdministrators`, cached for 10 minutes) — so the
+right to command the bot follows group adminship automatically. Private chats with the bot are
+always allowed (posts go only to that chat). Commands from non-admins are **silently ignored**
+(no reply) — and their command message is **deleted** as well.
 
-After handling a recognized command the bot **deletes the command message** to keep the chat
+The bot **deletes every recognized command message** (authorized or not) to keep the chat
 tidy. In groups this requires the bot to be an **admin with the "Delete messages" permission**
 (`can_delete_messages`); without it the command still works, the message just isn't removed.
 

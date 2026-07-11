@@ -2,10 +2,11 @@
 
 Commands:
   serve       Run the bot as an always-on service: respond to chat commands
-              (/forecast, /weather, /poll, …) AND do the weekly post + 24h poll
-              close on schedule. This is the recommended Railway deployment.
-  tick        One-shot scheduled pass (post if due + close due polls). For a
-              Railway *cron* deployment instead of `serve`. Point cron at this.
+              (/forecast, /weather, /poll, …) AND do the weekly post, the
+              same-day winner announcement at COFFEE_HOUR, and poll closing.
+              This is the recommended Railway deployment.
+  tick        One-shot scheduled pass (post if due + announce/close due polls).
+              For a Railway *cron* deployment instead of `serve`.
   post        Post the forecast + poll right now to TELEGRAM_CHAT_ID (CLI).
   close-due   Close polls past their window now (without posting).
   preview     Preview without Telegram: --text / --table print to stdout, no
@@ -34,7 +35,11 @@ def _load_dotenv() -> None:
             if not line or line.startswith("#") or "=" not in line:
                 continue
             key, _, val = line.partition("=")
-            os.environ.setdefault(key.strip(), val.strip())
+            val = val.strip()
+            # allow quoted values: KEY="value" / KEY='value'
+            if len(val) >= 2 and val[0] == val[-1] and val[0] in "\"'":
+                val = val[1:-1]
+            os.environ.setdefault(key.strip(), val)
 
 
 def main(argv: list[str]) -> int:

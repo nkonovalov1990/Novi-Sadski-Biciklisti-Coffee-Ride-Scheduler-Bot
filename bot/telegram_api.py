@@ -12,12 +12,27 @@ class TelegramError(RuntimeError):
 
 class TelegramClient:
     def __init__(self, token: str, chat_id: str):
+        self._token = token
         self.base = f"https://api.telegram.org/bot{token}"
         self.chat_id = chat_id
 
+    def _redact(self, text: str) -> str:
+        """Strip the bot token from arbitrary text (request URLs leak it)."""
+        return text.replace(self._token, "***")
+
     def _post(self, method: str, **kwargs) -> dict:
-        resp = requests.post(f"{self.base}/{method}", timeout=60, **kwargs)
-        data = resp.json()
+        try:
+            resp = requests.post(f"{self.base}/{method}", timeout=60, **kwargs)
+        except requests.RequestException as e:
+            # `from None`: the original exception embeds the URL (with token) and
+            # would resurface in log.exception tracebacks via the chained cause.
+            raise TelegramError(f"{method} failed: {self._redact(str(e))}") from None
+        try:
+            data = resp.json()
+        except ValueError:  # e.g. an HTML 502 page during a Telegram outage
+            raise TelegramError(
+                f"{method} failed: HTTP {resp.status_code} (non-JSON response)"
+            ) from None
         if not data.get("ok"):
             raise TelegramError(f"{method} failed: {data}")
         return data["result"]
@@ -81,12 +96,25 @@ class TelegramClient:
         params = {"timeout": timeout, "allowed_updates": json.dumps(["message"])}
         if offset is not None:
             params["offset"] = offset
-        # request timeout must outlast the long-poll
-        resp = requests.get(f"{self.base}/getUpdates", params=params, timeout=timeout + 15)
-        data = resp.json()
+        try:
+            # request timeout must outlast the long-poll
+            resp = requests.get(f"{self.base}/getUpdates", params=params,
+                                timeout=timeout + 15)
+        except requests.RequestException as e:
+            raise TelegramError(f"getUpdates failed: {self._redact(str(e))}") from None
+        try:
+            data = resp.json()
+        except ValueError:
+            raise TelegramError(
+                f"getUpdates failed: HTTP {resp.status_code} (non-JSON response)"
+            ) from None
         if not data.get("ok"):
             raise TelegramError(f"getUpdates failed: {data}")
         return data["result"]
+
+    def get_chat_administrators(self, chat_id: str | int) -> list[dict]:
+        """List of ChatMember objects for a group's admins (incl. the creator)."""
+        return self._post("getChatAdministrators", data={"chat_id": chat_id})
 
     def set_my_commands(self, commands: list[tuple[str, str]]) -> dict:
         payload = [{"command": c, "description": d} for c, d in commands]
