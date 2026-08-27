@@ -42,6 +42,21 @@ def _morning(day: DayForecast):
     return next((p for p in day.dayparts if p.index == MORNING), None)
 
 
+BAR = "\u258a"  # one block per °C above the week's coldest morning
+
+
+def _bars(temps: list[int]) -> list[str]:
+    """Temperature bars: the coldest morning of the week gets one block, and each
+    degree above it adds another. Padded with plain spaces (one monospace cell,
+    like the block glyph) to the longest bar, so later columns stay aligned."""
+    if not temps:
+        return []
+    lo = min(temps)
+    widths = [t - lo + 1 for t in temps]
+    pad = max(widths)
+    return [BAR * w + " " * (pad - w) for w in widths]
+
+
 def render_morning_text(days: list[DayForecast], lang: str = "en") -> str:
     """HTML message: bold title + a <pre> monospace block, one line per day."""
     lang = i18n.lang_or_default(lang)
@@ -50,15 +65,16 @@ def render_morning_text(days: list[DayForecast], lang: str = "en") -> str:
     title = L["morning_note"]
     u_mm, u_ms = L["unit_mm"], L["unit_ms"]
 
+    entries = [(day, m) for day in days if (m := _morning(day))]
+    bars = _bars([m.temp for _, m in entries])
+
     lines = []
-    for day in days:
-        m = _morning(day)
-        if not m:
-            continue
+    for (day, m), bar in zip(entries, bars):
         name = weekdays[day.day.weekday()]
         temp = f"{m.temp:+d}".rjust(3) + "°C"   # align the numeric part
         lines.append(
-            f"{name} {_emoji(m.icon)} {temp} 💧{_mm(m.precip_mm)}{u_mm} 💨{m.gust_ms}{u_ms}"
+            f"{name} {_emoji(m.icon)} {temp} {bar} "
+            f"💧{_mm(m.precip_mm)}{u_mm} 💨{m.gust_ms}{u_ms}"
         )
     body = html.escape("\n".join(lines))
     return f"<b>{html.escape(title)}</b>\n<pre>{body}</pre>"

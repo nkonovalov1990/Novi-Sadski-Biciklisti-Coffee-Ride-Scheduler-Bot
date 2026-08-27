@@ -13,14 +13,20 @@ trigger things on demand. Code lives on GitHub, runs on **Railway** as an always
 ## What it posts
 
 1. **Forecast (text)** — a monospace `<pre>` block, one line per day, showing the **morning**
-   (09:00–11:00) conditions emoji, temperature, precipitation (mm) and wind gusts (m/s):
+   (09:00–11:00) conditions emoji, temperature, a temperature bar chart, precipitation (mm)
+   and wind gusts (m/s):
 
    ```
-   Утренний прогноз
-   Пн ☀️ +28°C 💧0,0мм 💨4м/с
-   Вт ☀️ +30°C 💧0,0мм 💨4м/с
-   Ср 🌧️ +29°C 💧1,0мм 💨4м/с
+   Погода в утренние часы с 9:00 до 11:00
+   Пн ☀️ +27°C ▊▊▊▊▊▊    💧0,0мм 💨7м/с
+   Вт ⛅ +29°C ▊▊▊▊▊▊▊▊  💧0,0мм 💨7м/с
+   Ср ☁️ +22°C ▊         💧0,0мм 💨6м/с
+   Сб ☀️ +30°C ▊▊▊▊▊▊▊▊▊ 💧0,0мм 💨8м/с
    ```
+
+   The **bar chart** scales to the week: the coldest morning gets a single `▊`, and every
+   degree above it adds one more block (so a week spanning 22–30°C peaks at 9 blocks). Bars
+   are padded to equal width so the columns after them stay aligned.
 
    Data comes from [Open-Meteo](https://open-meteo.com/) (free, no API key). Posted on Monday
    (the default schedule), the rows run Monday → Sunday. Language follows `IMAGE_LANG`
