@@ -12,24 +12,15 @@ trigger things on demand. Code lives on GitHub, runs on **Railway** as an always
 
 ## What it posts
 
-1. **Forecast (text)** — a monospace `<pre>` block with a header row and one line per day,
-   showing the **morning** (09:00–11:00) conditions emoji, temperature with a bar chart, and
-   precipitation:
+1. **Forecast (text)** — a monospace `<pre>` block, one line per day, showing the **morning**
+   (09:00–11:00) conditions emoji, temperature with a bar chart, and precipitation:
 
    ```
-          °C      💧мм
-   Пн ☀️ +28 ▊▊▊▊  0,0
-   Вт ☀️ +30 ▊▊▊▊▊ 0,0
-   Ср 🌦️ +21 ▊     0,9
-   Чт 🌧️ +20 ▊▊    4,2 💧💧💧💧
+   Пн ☀️ +28°C ▊▊▊▊  0,0мм
+   Вт ☀️ +30°C ▊▊▊▊▊ 0,0мм
+   Ср 🌦️ +21°C ▊     0,9мм
+   Чт 🌧️ +20°C ▊▊    4,2мм 💧💧💧💧
    ```
-
-   Units live in a header row whose labels are **right-aligned to their columns**: the `C`
-   sits under the last digit of the temperature, the last `м` under the last digit of the
-   millimetres. The positions are computed from the same layout as the rows, so they follow
-   any change in column widths. One catch: the header puts blanks where the rows put a
-   weather emoji, so `EMOJI_CELLS` in `bot/text_render.py` must match how wide the client
-   actually draws those icons (1 by default; flip to 2 if the labels sit a cell too far left).
 
    The **temperature bar** scales to the week: the coldest morning gets a single `▊`, and
    every further **2 °C** adds a block. The step is deliberately coarse — the chart answers

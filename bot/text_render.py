@@ -44,11 +44,6 @@ DROP = "\U0001F4A7"
 MAX_DROPS = 5  # a 2-cell glyph each, so the tail has to stop somewhere
 TEMP_W = 3     # width of the temperature field: "+28", " -8", "  0"
 
-# How many monospace cells an emoji glyph occupies *as the client draws it* —
-# both the condition icon and the droplet. The header puts blanks where the rows
-# put an emoji, so this has to match or both labels drift sideways together.
-# Drop to 1 if a client renders emoji half-width.
-EMOJI_CELLS = 2
 
 
 def _drops(v: float) -> int:
@@ -92,22 +87,7 @@ def render_morning_text(days: list[DayForecast], lang: str = "en") -> str:
     # a two-digit downpour
     mm_w = max((len(_mm(m.precip_mm)) for _, m in entries), default=3)
 
-    bar_w = len(bars[0]) if bars else 1
-    # Header labels are right-aligned to their columns: the "C" lands under the
-    # last digit of the temperature, the last "м" under the last digit of the
-    # millimetres. Positions are computed from the same layout as the rows, so
-    # they follow any change in the bar or millimetre width.
-    lead = 2 + 1 + EMOJI_CELLS + 1            # weekday, space, emoji, space
-    temp_end = lead + TEMP_W                  # right edge of the temperature
-    mm_end = temp_end + 1 + bar_w + 1 + mm_w  # right edge of the millimetres
-    rain_label = f"{DROP}{u_mm}"
-    rain_cells = EMOJI_CELLS + len(u_mm)      # the droplet is an emoji glyph too
-    lines = [
-        " " * lead + "°C".rjust(TEMP_W)
-        + " " * (mm_end - rain_cells - temp_end)
-        + rain_label
-    ]
-
+    lines = []
     for (day, m), bar in zip(entries, bars):
         name = weekdays[day.day.weekday()]
         temp = (f"{m.temp:+d}" if m.temp else "0").rjust(TEMP_W)  # no "+0"
@@ -115,8 +95,8 @@ def render_morning_text(days: list[DayForecast], lang: str = "en") -> str:
         n = _drops(m.precip_mm)
         rain = f" {DROP * n}" if n else ""
         lines.append(
-            f"{name} {_emoji(m.icon)} {temp} {bar} "
-            f"{_mm(m.precip_mm):>{mm_w}}{rain}"
+            f"{name} {_emoji(m.icon)} {temp}\u00b0C {bar} "
+            f"{_mm(m.precip_mm):>{mm_w}}{u_mm}{rain}"
         )
     body = html.escape("\n".join(lines))
     return f"<b>{html.escape(title)}</b>\n<pre>{body}</pre>"
