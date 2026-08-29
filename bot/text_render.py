@@ -46,9 +46,9 @@ TEMP_W = 3     # width of the temperature field: "+28", " -8", "  0"
 
 # How many monospace cells an emoji glyph occupies *as the client draws it* —
 # both the condition icon and the droplet. The header puts blanks where the rows
-# put an emoji, so this has to match or the labels drift sideways. Flip to 2 if
-# Telegram renders emoji full-width.
-EMOJI_CELLS = 1
+# put an emoji, so this has to match or both labels drift sideways together.
+# Drop to 1 if a client renders emoji half-width.
+EMOJI_CELLS = 2
 
 
 def _drops(v: float) -> int:

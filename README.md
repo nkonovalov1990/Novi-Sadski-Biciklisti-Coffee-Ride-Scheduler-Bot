@@ -17,7 +17,7 @@ trigger things on demand. Code lives on GitHub, runs on **Railway** as an always
    precipitation:
 
    ```
-         °C       💧мм
+          °C      💧мм
    Пн ☀️ +28 ▊▊▊▊  0,0
    Вт ☀️ +30 ▊▊▊▊▊ 0,0
    Ср 🌦️ +21 ▊     0,9
