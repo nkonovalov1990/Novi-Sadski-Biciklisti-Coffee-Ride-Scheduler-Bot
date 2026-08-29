@@ -35,24 +35,38 @@ def _temp(t: int) -> str:
 
 
 def _mm(v: float) -> str:
-    return f"{v:.1f}".replace(".", ",")
+    """One decimal, so the column is a fixed 4 characters (0,0 … 99,9). Only an
+    absurd downpour (100 mm in one morning) falls back to whole millimetres."""
+    return f"{v:.0f}" if v >= 100 else f"{v:.1f}".replace(".", ",")
+
+
+DROP = "\U0001F4A7"
+MAX_DROPS = 5  # a 2-cell glyph each, so the tail has to stop somewhere
+
+
+def _drops(v: float) -> int:
+    """Rain as a trailing bar: one droplet per whole millimetre, nothing below
+    1 mm. Capped — beyond the cap the printed number carries the detail."""
+    return min(int(v), MAX_DROPS)
 
 
 def _morning(day: DayForecast):
     return next((p for p in day.dayparts if p.index == MORNING), None)
 
 
-BAR = "\u258a"  # one block per °C above the week's coldest morning
+BAR = "\u258a"  # one block per 2 °C above the week's coldest morning
+DEGREES_PER_BAR = 2
 
 
 def _bars(temps: list[int]) -> list[str]:
-    """Temperature bars: the coldest morning of the week gets one block, and each
-    degree above it adds another. Padded with plain spaces (one monospace cell,
-    like the block glyph) to the longest bar, so later columns stay aligned."""
+    """Temperature bars: the coldest morning of the week gets one block, and every
+    further 2 °C adds another. The chart answers "which day is warmer" — a single
+    degree is noise — and the coarser step keeps the line narrow. Padded with plain
+    spaces (one monospace cell, like the block glyph) to the longest bar."""
     if not temps:
         return []
     lo = min(temps)
-    widths = [t - lo + 1 for t in temps]
+    widths = [(t - lo) // DEGREES_PER_BAR + 1 for t in temps]
     pad = max(widths)
     return [BAR * w + " " * (pad - w) for w in widths]
 
@@ -63,18 +77,24 @@ def render_morning_text(days: list[DayForecast], lang: str = "en") -> str:
     weekdays = i18n.WEEKDAYS[lang]
     L = i18n.LABELS[lang]
     title = L["morning_note"]
-    u_mm, u_ms = L["unit_mm"], L["unit_ms"]
+    u_mm = L["unit_mm"]
 
     entries = [(day, m) for day in days if (m := _morning(day))]
     bars = _bars([m.temp for _, m in entries])
+    # width of the mm column follows the week too: a dry week needs no room for
+    # a two-digit downpour
+    mm_w = max((len(_mm(m.precip_mm)) for _, m in entries), default=3)
 
     lines = []
     for (day, m), bar in zip(entries, bars):
         name = weekdays[day.day.weekday()]
         temp = f"{m.temp:+d}".rjust(3) + "°C"   # align the numeric part
+        # the droplets trail at the end, where a variable length breaks no column
+        n = _drops(m.precip_mm)
+        rain = f" {DROP * n}" if n else ""
         lines.append(
             f"{name} {_emoji(m.icon)} {temp} {bar} "
-            f"💧{_mm(m.precip_mm)}{u_mm} 💨{m.gust_ms}{u_ms}"
+            f"{_mm(m.precip_mm):>{mm_w}}{u_mm}{rain}"
         )
     body = html.escape("\n".join(lines))
     return f"<b>{html.escape(title)}</b>\n<pre>{body}</pre>"

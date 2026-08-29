@@ -13,20 +13,27 @@ trigger things on demand. Code lives on GitHub, runs on **Railway** as an always
 ## What it posts
 
 1. **Forecast (text)** — a monospace `<pre>` block, one line per day, showing the **morning**
-   (09:00–11:00) conditions emoji, temperature, a temperature bar chart, precipitation (mm)
-   and wind gusts (m/s):
+   (09:00–11:00) conditions emoji, temperature with a bar chart, and precipitation:
 
    ```
    Погода в утренние часы с 9:00 до 11:00
-   Пн ☀️ +27°C ▊▊▊▊▊▊    💧0,0мм 💨7м/с
-   Вт ⛅ +29°C ▊▊▊▊▊▊▊▊  💧0,0мм 💨7м/с
-   Ср ☁️ +22°C ▊         💧0,0мм 💨6м/с
-   Сб ☀️ +30°C ▊▊▊▊▊▊▊▊▊ 💧0,0мм 💨8м/с
+   Пн ☀️ +28°C ▊▊▊▊  0,0мм
+   Вт ☀️ +30°C ▊▊▊▊▊ 0,0мм
+   Ср 🌦️ +21°C ▊     0,9мм
+   Чт 🌧️ +20°C ▊▊    4,2мм 💧💧💧💧
    ```
 
-   The **bar chart** scales to the week: the coldest morning gets a single `▊`, and every
-   degree above it adds one more block (so a week spanning 22–30°C peaks at 9 blocks). Bars
-   are padded to equal width so the columns after them stay aligned.
+   The **temperature bar** scales to the week: the coldest morning gets a single `▊`, and
+   every further **2 °C** adds a block. The step is deliberately coarse — the chart answers
+   "which day is warmer", where a single degree is noise — and it keeps lines short.
+
+   The **droplets** are a rain bar: one `💧` per whole millimetre, nothing below 1 mm, capped
+   at 5 (past that the printed number carries the detail — a linear tail would otherwise run
+   30 droplets wide). They trail at the end of the line, where a variable length breaks no
+   column, so a dry day simply ends after the millimetres.
+
+   The bar and the millimetre column are padded to the widest value **of that week**, so the
+   lines stay aligned while a calm week renders narrower than a stormy one.
 
    Data comes from [Open-Meteo](https://open-meteo.com/) (free, no API key). Posted on Monday
    (the default schedule), the rows run Monday → Sunday. Language follows `IMAGE_LANG`
