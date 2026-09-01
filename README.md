@@ -25,14 +25,21 @@ trigger things on demand. Code lives on GitHub, runs on **Railway** as an always
     Чт 🌦️ +24 |        3,0 |||    4 ||||
    ```
 
-   **Temperature** is compared within the week — the coldest morning gets one mark and every
-   further degree adds one — because absolute bars would be meaningless (30 °C is not "30 units
-   of warm"). **Rain and wind** use absolute scales instead: one mark per whole millimetre and
-   per m/s. Relative scaling misreports rain — a week whose wettest morning is 0,3 mm would be
-   drawn as a downpour purely because that was its maximum. Dry mornings get no marks at all.
+   Each unit label sits over its number and shares its right alignment; the tally column
+   beside it has an empty heading (no `colspan`, so heading and value always line up).
 
-   Every scale is capped at `MAX_TALLY` marks, since a table column stretches to its widest
-   cell; past the cap the number beside the bar carries the detail.
+   **Temperature and wind** are compared within the week: one mark for the coldest/calmest
+   morning, five for the warmest/windiest, everything between spread evenly and rounded.
+   Absolute bars fail for both — 30 °C is not "30 units of warm", and one mark per m/s pins
+   every ordinary breeze to the cap.
+
+   **Rain** uses an absolute scale instead: one mark per whole millimetre, nothing below 1 mm.
+   Relative scaling misreports it — a week whose wettest morning is 0,3 mm would be drawn as a
+   downpour purely because that was its maximum.
+
+   Bars are capped at `MAX_TALLY` (5) marks, since a table column stretches to its widest cell;
+   past the cap the number beside the bar carries the detail. When every value in a relative
+   column is equal they are all the minimum, so they all get one mark.
 
    If `sendRichMessage` ever fails, the bot falls back to a monospace `<pre>` text view
    (`render_morning_text`, also what `/weather` posts) so the weekly message — and the poll

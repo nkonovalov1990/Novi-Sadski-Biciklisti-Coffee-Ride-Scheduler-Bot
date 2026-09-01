@@ -52,31 +52,32 @@ def _drops(v: float) -> int:
 # Tally bars for the rich table. A table column stretches to its widest cell, so
 # every scale is capped — past the cap the number beside the bar carries the detail.
 TALLY = "|"
-MAX_TALLY = 10
+MAX_TALLY = 5
 
 
 def _clip(n: int) -> str:
     return TALLY * max(0, min(n, MAX_TALLY))
 
 
-def _temp_tally(temps: list[int]) -> list[str]:
-    """Temperature is compared within the week: the coldest morning gets one bar
-    and every further degree adds one."""
-    if not temps:
+def _relative_tally(values: list[float]) -> list[str]:
+    """Compared within the week: one bar for the lowest value of the column, the full
+    MAX_TALLY for the highest, everything between spread evenly and rounded. Absolute
+    bars would be meaningless here — 30 °C is not "30 units of warm", and a fixed bar
+    per m/s pins every ordinary breeze to the cap. With all values equal they are all
+    the minimum, so they all get one bar."""
+    if not values:
         return []
-    lo = min(temps)
-    return [_clip(t - lo + 1) for t in temps]
+    lo, hi = min(values), max(values)
+    if hi == lo:
+        return [TALLY for _ in values]
+    span = hi - lo
+    return [TALLY * (1 + int((v - lo) / span * (MAX_TALLY - 1) + 0.5)) for v in values]
 
 
 def _rain_tally(precips: list[float]) -> list[str]:
     """Rain on an absolute scale — one bar per whole millimetre, nothing when dry.
     Absolute because relative scaling would draw a week of drizzle as a downpour."""
     return ["" if v <= 0 else _clip(int(v)) for v in precips]
-
-
-def _wind_tally(gusts: list[int]) -> list[str]:
-    """Wind on an absolute scale too: one bar per m/s."""
-    return [_clip(g) for g in gusts]
 
 
 def _morning(day: DayForecast):
@@ -145,14 +146,14 @@ def render_morning_rich_html(days: list[DayForecast], lang: str = "en") -> str:
         return html.escape(str(s), quote=False)
 
     entries = [(day, m) for day in days if (m := _morning(day))]
-    temp_g = _temp_tally([m.temp for _, m in entries])
+    temp_g = _relative_tally([m.temp for _, m in entries])
     rain_g = _rain_tally([m.precip_mm for _, m in entries])
-    wind_g = _wind_tally([m.gust_ms for _, m in entries])
+    wind_g = _relative_tally([m.gust_ms for _, m in entries])
 
     def head(icon: str, unit: str) -> str:
-        # unit on the first line, icon under it — 📅 is bottom-aligned so the
-        # icons all sit on one line
-        return f'<th colspan="2" align="center">{esc(unit)}<br>{icon}</th>'
+        # The label goes over the number and is right-aligned with it, exactly like
+        # the value below; the tally column next to it gets an empty heading.
+        return f'<th align="right">{esc(unit)}<br>{icon}</th><th></th>'
 
     rows = [
         "<tr>"
