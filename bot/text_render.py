@@ -42,6 +42,45 @@ def _mm(v: float) -> str:
 
 DROP = "\U0001F4A7"
 MAX_DROPS = 5  # a 2-cell glyph each, so the tail has to stop somewhere
+
+# Eighth-block glyphs, ▏ (1/8) through █ (8/8): a one-character gauge for the
+# rich table, where a multi-block bar would stretch the column.
+GAUGE = "\u258f\u258e\u258d\u258c\u258b\u258a\u2589\u2588"
+
+
+def _gauges(values: list[float]) -> list[str]:
+    """One glyph per value, its fill showing where that value sits in the column's
+    range for the week: ▏ at the week's lowest, █ at its highest. With every value
+    equal they are all the minimum, so they all get ▏."""
+    if not values:
+        return []
+    lo, hi = min(values), max(values)
+    span = hi - lo
+    if span <= 0:
+        return [GAUGE[0] for _ in values]
+    return [GAUGE[int((v - lo) / span * (len(GAUGE) - 1) + 0.5)] for v in values]
+
+
+# Absolute rain scale: millimetres in the 09:00–11:00 window -> glyph. Relative
+# scaling is wrong for rain — it would draw a week of drizzle as a downpour just
+# because 0,3 mm happened to be its maximum.
+RAIN_STEPS = [(0.5, 0), (1, 1), (2, 2), (3, 3), (5, 4), (8, 5), (12, 6)]
+
+
+def _rain_gauges(values: list[float]) -> list[str]:
+    """Rain glyphs on the absolute scale; no glyph at all when it stays dry."""
+    out = []
+    for v in values:
+        if v <= 0:
+            out.append("")
+            continue
+        for limit, idx in RAIN_STEPS:
+            if v < limit:
+                out.append(GAUGE[idx])
+                break
+        else:
+            out.append(GAUGE[7])
+    return out
 TEMP_W = 3     # width of the temperature field: "+28", " -8", "  0"
 
 
@@ -60,15 +99,15 @@ BAR = "\u258a"  # one block per 2 °C above the week's coldest morning
 DEGREES_PER_BAR = 2
 
 
-def _bars(temps: list[int]) -> list[str]:
+def _bars(temps: list[int], degrees_per_bar: int = DEGREES_PER_BAR) -> list[str]:
     """Temperature bars: the coldest morning of the week gets one block, and every
-    further 2 °C adds another. The chart answers "which day is warmer" — a single
-    degree is noise — and the coarser step keeps the line narrow. Padded with plain
-    spaces (one monospace cell, like the block glyph) to the longest bar."""
+    further `degrees_per_bar` °C adds another. The text view uses a coarse 2 °C step
+    (a single degree is noise there, and the line has to stay narrow); the table has
+    room for 1 °C. Padded with plain spaces to the longest bar."""
     if not temps:
         return []
     lo = min(temps)
-    widths = [(t - lo) // DEGREES_PER_BAR + 1 for t in temps]
+    widths = [(t - lo) // degrees_per_bar + 1 for t in temps]
     pad = max(widths)
     return [BAR * w + " " * (pad - w) for w in widths]
 
@@ -105,8 +144,10 @@ def render_morning_text(days: list[DayForecast], lang: str = "en") -> str:
 def render_morning_rich_html(days: list[DayForecast], lang: str = "en") -> str:
     """Rich-message HTML for sendRichMessage: a real <table> (Bot API 10.1).
 
-    Telegram renders this as a native bordered, striped table with proper column
-    alignment — no monospace tricks needed.
+    Columns: weekday, condition icon, then temperature, millimetres and wind gusts,
+    each paired with a one-character gauge (icon and unit stacked in the heading,
+    which spans both cells). Telegram lays the columns out itself, so the numbers
+    are right-aligned against left-aligned gauges without any padding tricks.
     """
     lang = i18n.lang_or_default(lang)
     weekdays = i18n.WEEKDAYS[lang]
@@ -115,23 +156,36 @@ def render_morning_rich_html(days: list[DayForecast], lang: str = "en") -> str:
     def esc(s: str) -> str:
         return html.escape(str(s), quote=False)
 
-    headers = [L["col_day"], L["col_sky"], L["col_temp"], L["col_precip"], L["col_wind"]]
-    head_cells = "".join(f"<th>{esc(h)}</th>" for h in headers)
-    rows = [f"<tr>{head_cells}</tr>"]
+    entries = [(day, m) for day in days if (m := _morning(day))]
+    temp_g = _gauges([m.temp for _, m in entries])
+    rain_g = _rain_gauges([m.precip_mm for _, m in entries])
+    wind_g = _gauges([m.gust_ms for _, m in entries])
 
-    for day in days:
-        m = _morning(day)
-        if not m:
-            continue
+    def head(icon: str, unit: str) -> str:
+        # unit on the first line, icon under it — 📅 is bottom-aligned so the
+        # icons all sit on one line
+        return f'<th colspan="2" align="center">{esc(unit)}<br>{icon}</th>'
+
+    rows = [
+        "<tr>"
+        '<th valign="bottom">\U0001F4C5</th>'   # weekday
+        "<th></th>"                             # condition icon
+        + head("\U0001F321\uFE0F", "°C")
+        + head(DROP, L["unit_mm"])
+        + head("\U0001F4A8", L["unit_ms"])
+        + "</tr>"
+    ]
+    for (day, m), tg, rg, wg in zip(entries, temp_g, rain_g, wind_g):
+        temp = f"{m.temp:+d}" if m.temp else "0"   # no "+0"
         rows.append(
             "<tr>"
             f"<td>{esc(weekdays[day.day.weekday()])}</td>"
             f'<td align="center">{esc(_emoji(m.icon))}</td>'
-            f'<td align="right">{esc(_temp(m.temp))}</td>'
-            f'<td align="right">{esc(_mm(m.precip_mm))}</td>'
-            f'<td align="right">{esc(m.gust_ms)}</td>'
+            f'<td align="right">{esc(temp)}</td><td align="left">{tg}</td>'
+            f'<td align="right">{esc(_mm(m.precip_mm))}</td><td align="left">{rg}</td>'
+            f'<td align="right">{esc(m.gust_ms)}</td><td align="left">{wg}</td>'
             "</tr>"
         )
 
     caption = esc(L["morning_note"])
-    return f"<table bordered striped><caption>{caption}</caption>{''.join(rows)}</table>"
+    return f"<table><caption>{caption}</caption>{''.join(rows)}</table>"

@@ -82,9 +82,23 @@ Your spec asked for two things the Telegram **Bot API simply cannot do**:
 
 Since **Bot API 10.1** (June 2026) Telegram supports real tables via
 [rich messages](https://core.telegram.org/bots/api#rich-messages). The `/table` command sends a
-native `<table>` through the new `sendRichMessage` method — Telegram renders borders, striping
-and column alignment itself (no monospace tricks). Built in `render_morning_rich_html()` in
-`bot/text_render.py`; sent via `TelegramClient.send_rich_message()`.
+native `<table>` through the new `sendRichMessage` method — Telegram lays the columns out
+itself, no monospace tricks. Built in `render_morning_rich_html()` in `bot/text_render.py`;
+sent via `TelegramClient.send_rich_message()`.
+
+The columns are weekday (`📅`), condition icon, then temperature, millimetres and wind gusts.
+Each of those three pairs a right-aligned number with a **one-character gauge** built from the
+eighth-block glyphs `▏▎▍▌▋▊▉█`, under a heading that stacks the icon over the unit
+(`<br>`) and spans both cells (`colspan="2"`). A single glyph is used rather than a bar of
+blocks because a table column stretches to its widest cell.
+
+Temperature and wind gauges are scaled **within their own column for that week** — `▏` at the
+week's lowest value, `█` at its highest — so they answer "which day is the warmest / windiest".
+When every value in such a column is equal they are all the minimum, so they all get `▏`.
+
+Rain uses an **absolute** scale instead (`RAIN_STEPS`: <0,5 · 1 · 2 · 3 · 5 · 8 · 12 mm and up),
+because relative scaling misreports it — a week whose wettest morning is 0,3 mm would be drawn
+as a downpour purely because that was its maximum. Zero gets no glyph at all.
 
 `sendRichMessage` takes `chat_id` + a `rich_message` object (`InputRichMessage`) where exactly
 one of `html` / `markdown` is set; we pass `html`. This is brand-new — if a client renders it
