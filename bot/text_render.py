@@ -42,53 +42,41 @@ def _mm(v: float) -> str:
 
 DROP = "\U0001F4A7"
 MAX_DROPS = 5  # a 2-cell glyph each, so the tail has to stop somewhere
-
-# Eighth-block glyphs, ▏ (1/8) through █ (8/8): a one-character gauge for the
-# rich table, where a multi-block bar would stretch the column.
-GAUGE = "\u258f\u258e\u258d\u258c\u258b\u258a\u2589\u2588"
-
-
-def _gauges(values: list[float]) -> list[str]:
-    """One glyph per value, its fill showing where that value sits in the column's
-    range for the week: ▏ at the week's lowest, █ at its highest. With every value
-    equal they are all the minimum, so they all get ▏."""
-    if not values:
-        return []
-    lo, hi = min(values), max(values)
-    span = hi - lo
-    if span <= 0:
-        return [GAUGE[0] for _ in values]
-    return [GAUGE[int((v - lo) / span * (len(GAUGE) - 1) + 0.5)] for v in values]
-
-
-# Absolute rain scale: millimetres in the 09:00–11:00 window -> glyph. Relative
-# scaling is wrong for rain — it would draw a week of drizzle as a downpour just
-# because 0,3 mm happened to be its maximum.
-RAIN_STEPS = [(0.5, 0), (1, 1), (2, 2), (3, 3), (5, 4), (8, 5), (12, 6)]
-
-
-def _rain_gauges(values: list[float]) -> list[str]:
-    """Rain glyphs on the absolute scale; no glyph at all when it stays dry."""
-    out = []
-    for v in values:
-        if v <= 0:
-            out.append("")
-            continue
-        for limit, idx in RAIN_STEPS:
-            if v < limit:
-                out.append(GAUGE[idx])
-                break
-        else:
-            out.append(GAUGE[7])
-    return out
 TEMP_W = 3     # width of the temperature field: "+28", " -8", "  0"
 
 
-
 def _drops(v: float) -> int:
-    """Rain as a trailing bar: one droplet per whole millimetre, nothing below
-    1 mm. Capped — beyond the cap the printed number carries the detail."""
+    """Rain for the text view: one droplet per whole millimetre, none below 1 mm."""
     return min(int(v), MAX_DROPS)
+
+# Tally bars for the rich table. A table column stretches to its widest cell, so
+# every scale is capped — past the cap the number beside the bar carries the detail.
+TALLY = "|"
+MAX_TALLY = 10
+
+
+def _clip(n: int) -> str:
+    return TALLY * max(0, min(n, MAX_TALLY))
+
+
+def _temp_tally(temps: list[int]) -> list[str]:
+    """Temperature is compared within the week: the coldest morning gets one bar
+    and every further degree adds one."""
+    if not temps:
+        return []
+    lo = min(temps)
+    return [_clip(t - lo + 1) for t in temps]
+
+
+def _rain_tally(precips: list[float]) -> list[str]:
+    """Rain on an absolute scale — one bar per whole millimetre, nothing when dry.
+    Absolute because relative scaling would draw a week of drizzle as a downpour."""
+    return ["" if v <= 0 else _clip(int(v)) for v in precips]
+
+
+def _wind_tally(gusts: list[int]) -> list[str]:
+    """Wind on an absolute scale too: one bar per m/s."""
+    return [_clip(g) for g in gusts]
 
 
 def _morning(day: DayForecast):
@@ -157,9 +145,9 @@ def render_morning_rich_html(days: list[DayForecast], lang: str = "en") -> str:
         return html.escape(str(s), quote=False)
 
     entries = [(day, m) for day in days if (m := _morning(day))]
-    temp_g = _gauges([m.temp for _, m in entries])
-    rain_g = _rain_gauges([m.precip_mm for _, m in entries])
-    wind_g = _gauges([m.gust_ms for _, m in entries])
+    temp_g = _temp_tally([m.temp for _, m in entries])
+    rain_g = _rain_tally([m.precip_mm for _, m in entries])
+    wind_g = _wind_tally([m.gust_ms for _, m in entries])
 
     def head(icon: str, unit: str) -> str:
         # unit on the first line, icon under it — 📅 is bottom-aligned so the
@@ -168,7 +156,7 @@ def render_morning_rich_html(days: list[DayForecast], lang: str = "en") -> str:
 
     rows = [
         "<tr>"
-        '<th valign="bottom">\U0001F4C5</th>'   # weekday
+        '<th align="left" valign="bottom">\U0001F4C5</th>'   # weekday
         "<th></th>"                             # condition icon
         + head("\U0001F321\uFE0F", "°C")
         + head(DROP, L["unit_mm"])
@@ -179,7 +167,7 @@ def render_morning_rich_html(days: list[DayForecast], lang: str = "en") -> str:
         temp = f"{m.temp:+d}" if m.temp else "0"   # no "+0"
         rows.append(
             "<tr>"
-            f"<td>{esc(weekdays[day.day.weekday()])}</td>"
+            f'<td align="left">{esc(weekdays[day.day.weekday()])}</td>'
             f'<td align="center">{esc(_emoji(m.icon))}</td>'
             f'<td align="right">{esc(temp)}</td><td align="left">{tg}</td>'
             f'<td align="right">{esc(_mm(m.precip_mm))}</td><td align="left">{rg}</td>'

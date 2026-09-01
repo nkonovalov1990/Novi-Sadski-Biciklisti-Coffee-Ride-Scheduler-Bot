@@ -30,13 +30,28 @@ def do_post(cfg: Config, tg: TelegramClient, store: Store, now: datetime,
     if not days:
         raise RuntimeError("Open-Meteo returned no forecast days")
 
-    tg.send_message(render_morning_text(days, cfg.image_lang), chat_id=target)
-    log.info("Sent forecast text (%d days)", len(days))
+    _send_forecast(cfg, tg, days, target)
 
     options = cfg.poll_options or DEFAULT_POLL_OPTIONS
     poll_msg = tg.send_poll(cfg.poll_question, options, chat_id=target)
     store.add_poll(int(poll_msg["chat"]["id"]), poll_msg["message_id"], now)
     log.info("Sent poll msg_id=%s with %d options", poll_msg["message_id"], len(options))
+
+
+def _send_forecast(cfg: Config, tg: TelegramClient, days, target) -> None:
+    """Post the forecast as a rich table, falling back to the monospace text view.
+
+    sendRichMessage is new (Bot API 10.1); if it ever fails the weekly post must
+    still go out, because the poll that follows is the point of the message.
+    """
+    try:
+        tg.send_rich_message(html=render_morning_rich_html(days, cfg.image_lang),
+                             chat_id=target)
+        log.info("Sent forecast table (%d days) -> chat %s", len(days), target)
+    except Exception as e:
+        log.warning("sendRichMessage failed (%s) — falling back to the text view", e)
+        tg.send_message(render_morning_text(days, cfg.image_lang), chat_id=target)
+        log.info("Sent forecast text (%d days) -> chat %s", len(days), target)
 
 
 def post_forecast_text(cfg: Config, tg: TelegramClient, chat_id: str | int | None = None) -> None:

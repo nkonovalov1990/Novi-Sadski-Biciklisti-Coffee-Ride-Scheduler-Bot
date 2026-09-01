@@ -12,35 +12,31 @@ trigger things on demand. Code lives on GitHub, runs on **Railway** as an always
 
 ## What it posts
 
-1. **Forecast (text)** — a monospace `<pre>` block, one line per day, showing the **morning**
-   (09:00–11:00) conditions emoji, temperature with a bar chart, and precipitation:
+1. **Forecast (table)** — a rich-message `<table>` (Bot API 10.1) with a row per day: weekday,
+   the **morning** (09:00–11:00) condition icon, then temperature, precipitation and wind
+   gusts, each a right-aligned number next to a bar of `|` marks:
 
    ```
-   Пн ☀️ +28°C ▊▊▊▊  0,0мм
-   Вт ☀️ +30°C ▊▊▊▊▊ 0,0мм
-   Ср 🌦️ +21°C ▊     0,9мм
-   Чт 🌧️ +20°C ▊▊    4,2мм 💧💧💧💧
+          °C        мм       м/с
+    📅    🌡️        💧        💨
+    Пн ⛅  +30 |||||||  0,0        1 |
+    Вт ⛅  +27 ||||     1,0 |      2 ||
+    Ср 🌦️ +28 |||||    2,0 ||     3 |||
+    Чт 🌦️ +24 |        3,0 |||    4 ||||
    ```
 
-   The **temperature bar** scales to the week: the coldest morning gets a single `▊`, and
-   every further **2 °C** adds a block. The step is deliberately coarse — the chart answers
-   "which day is warmer", where a single degree is noise — and it keeps lines short.
+   **Temperature** is compared within the week — the coldest morning gets one mark and every
+   further degree adds one — because absolute bars would be meaningless (30 °C is not "30 units
+   of warm"). **Rain and wind** use absolute scales instead: one mark per whole millimetre and
+   per m/s. Relative scaling misreports rain — a week whose wettest morning is 0,3 mm would be
+   drawn as a downpour purely because that was its maximum. Dry mornings get no marks at all.
 
-   The **droplets** are a rain bar: one `💧` per whole millimetre, nothing below 1 mm, capped
-   at 5 (past that the printed number carries the detail — a linear tail would otherwise run
-   30 droplets wide). They trail at the end of the line, where a variable length breaks no
-   column, so a dry day simply ends after the millimetres.
+   Every scale is capped at `MAX_TALLY` marks, since a table column stretches to its widest
+   cell; past the cap the number beside the bar carries the detail.
 
-   The bar and the millimetre column are padded to the widest value **of that week**, so the
-   lines stay aligned while a calm week renders narrower than a stormy one.
-
-   Data comes from [Open-Meteo](https://open-meteo.com/) (free, no API key). Posted on Monday
-   (the default schedule), the rows run Monday → Sunday. Language follows `IMAGE_LANG`
-   (default `ru`; set `IMAGE_LANG=en` for English weekdays/units).
-
-   - A **native table view** (real `<table>` via `sendRichMessage`, Bot API 10.1) is available
-     via the `/table` command — see the [note on tables](#a-note-on-tables) below.
-   - A **PNG image** renderer also still exists (`python -m bot preview`), kept as an option.
+   If `sendRichMessage` ever fails, the bot falls back to a monospace `<pre>` text view
+   (`render_morning_text`, also what `/weather` posts) so the weekly message — and the poll
+   that follows it — still goes out.
 
 2. **Poll** — right after the forecast:
    - Question: *«Когда кафа? Можно выбрать несколько вариантов»* (configurable)
