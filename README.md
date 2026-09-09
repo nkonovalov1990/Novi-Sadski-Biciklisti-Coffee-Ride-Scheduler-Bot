@@ -5,7 +5,7 @@ choose, it posts a **7-day morning weather forecast for Novi Sad** as a monospac
 message, then a **poll** asking when to go for coffee. The poll auto-closes after 24 hours
 (results stay visible).
 
-It also responds to chat commands (`/forecast`, `/weather`, `/table`, `/poll`) so you can
+It also responds to chat commands (`/weather`, `/table`, `/poll`) so you can
 trigger things on demand. Code lives on GitHub, runs on **Railway** as an always-on service.
 
 ---
@@ -113,7 +113,7 @@ oddly, the plain `<pre>` text view (`/weather`) is the safe default.
 
 The bot runs as **one always-on process** (`python -m bot serve`) that does two things at once:
 
-- **Listens for commands** in chat (`/forecast`, `/weather`, `/poll`, …) and replies instantly.
+- **Listens for commands** in chat (`/weather`, `/table`, `/poll`, …) and replies instantly.
 - **Watches the schedule**: once an hour it checks the local (`TIMEZONE`) time and posts the
   weekly forecast + poll when `weekday == POST_WEEKDAY` and `hour >= POST_HOUR` (once per ISO
   week, dedup via the state DB), and closes any poll older than `POLL_OPEN_HOURS`.
@@ -160,7 +160,8 @@ vars.
 
 That's it — the bot stays up, answers commands, and posts on schedule.
 
-> **Test immediately:** send `/forecast` in any chat the bot is in. No waiting for the schedule.
+> **Test immediately:** send `/weather` or `/table` in any chat the bot is in — the full
+> weekly post (forecast + poll) is only ever made by the schedule.
 
 #### Cron-only alternative
 
@@ -203,15 +204,17 @@ stays isolated from your production chat:
 
 | Command | What it does |
 |---|---|
-| `/forecast` | Forecast text **+ poll** (the full real post) |
 | `/weather` | **Only** the forecast text |
 | `/table` | Native **table** view (real `<table>` via `sendRichMessage`, test) |
 | `/poll` | **Only** an example coffee poll (for testing) |
-| `/closepoll` | Close the open poll now and announce the winner (test) |
+| `/closepoll` | Close **this chat's** poll now and announce the winner (test) |
 | `/cancel` | Cancel this week's coffee — the result isn't published (see below) |
 | `/chatid` | Replies with the chat's id (handy for `TELEGRAM_CHAT_ID`) |
 | `/ping` | Replies `pong` |
 | `/help` | Lists commands |
+
+**Commands only ever act on the chat they came from**, and a `/cmd@OtherBot` addressed to
+another bot is ignored outright — not run, not deleted.
 
 **Commands are admin-only.** With `ADMIN_USER_IDS` set (comma-separated user IDs), only those
 users may run commands. With it empty (the default), the bot checks whether the sender is an
@@ -251,7 +254,7 @@ python -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
 cp .env.example .env        # fill in token (chat id optional for command testing)
 python -m bot preview --sample --text   # see the message without any secrets
-python -m bot serve                     # run the bot, then send /forecast in your test chat
+python -m bot serve                     # run the bot, then send /weather in your test chat
 ```
 
 Run `serve` locally and the bot will answer your commands in Telegram while your laptop is on —

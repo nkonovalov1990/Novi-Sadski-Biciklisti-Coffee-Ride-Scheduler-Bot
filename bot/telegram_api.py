@@ -7,7 +7,23 @@ import requests
 
 
 class TelegramError(RuntimeError):
-    pass
+    """A failed Bot API call.
+
+    `error_code` is set only when Telegram itself answered with an error; a network
+    failure leaves it None. That distinction decides whether a retry is worth it.
+    """
+
+    def __init__(self, message: str, error_code: int | None = None,
+                 description: str | None = None):
+        super().__init__(message)
+        self.error_code = error_code
+        self.description = description
+
+    @property
+    def is_permanent(self) -> bool:
+        """A 400 means Telegram understood the request and refused it — the poll is
+        already closed, or the message is gone. Retrying cannot change that."""
+        return self.error_code == 400
 
 
 class TelegramClient:
@@ -34,7 +50,8 @@ class TelegramClient:
                 f"{method} failed: HTTP {resp.status_code} (non-JSON response)"
             ) from None
         if not data.get("ok"):
-            raise TelegramError(f"{method} failed: {data}")
+            raise TelegramError(f"{method} failed: {data}",
+                                data.get("error_code"), data.get("description"))
         return data["result"]
 
     def send_photo(self, image: bytes, caption: str | None = None,
@@ -111,6 +128,10 @@ class TelegramClient:
         if not data.get("ok"):
             raise TelegramError(f"getUpdates failed: {data}")
         return data["result"]
+
+    def get_me(self) -> dict:
+        """The bot's own account — used to tell /cmd@ThisBot from /cmd@OtherBot."""
+        return self._post("getMe", data={})
 
     def get_chat_administrators(self, chat_id: str | int) -> list[dict]:
         """List of ChatMember objects for a group's admins (incl. the creator)."""

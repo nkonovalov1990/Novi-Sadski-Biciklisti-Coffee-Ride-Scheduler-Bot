@@ -39,11 +39,11 @@ def code_to_icon(code: int) -> str:
 
 @dataclass
 class DaypartForecast:
-    index: int          # 0=night .. 3=evening
-    temp: int           # representative temperature, °C
-    icon: str           # icon category
-    precip_mm: float    # total precipitation in the window
-    gust_ms: int        # max wind gust, m/s
+    index: int                  # 0=night .. 3=evening
+    temp: int                   # representative temperature, °C
+    icon: str                   # icon category, "unknown" when no codes arrived
+    precip_mm: float | None     # total precipitation, None when unknown
+    gust_ms: int | None         # max wind gust m/s, None when unknown
 
 
 @dataclass
@@ -83,15 +83,18 @@ def _aggregate(hourly: dict) -> list[DayForecast]:
         dp = _which_daypart(ts.hour)
         if dp is None:  # hour not covered by any daypart -> ignore
             continue
+        # accumulators start as None so "no data arrived" stays distinguishable
+        # from a genuine zero — reporting a missing hour as 0,0 mm would tell the
+        # group it is dry when nobody knows
         b = buckets.setdefault(ts.date(), {}).setdefault(
-            dp, {"temps": [], "precip": 0.0, "gust": 0.0, "codes": []}
+            dp, {"temps": [], "precip": None, "gust": None, "codes": []}
         )
         if temps[i] is not None:
             b["temps"].append(temps[i])
         if precs[i] is not None:
-            b["precip"] += precs[i]
+            b["precip"] = (b["precip"] or 0.0) + precs[i]
         if gusts[i] is not None:
-            b["gust"] = max(b["gust"], gusts[i])
+            b["gust"] = gusts[i] if b["gust"] is None else max(b["gust"], gusts[i])
         if codes[i] is not None:
             b["codes"].append(int(codes[i]))
 
@@ -106,8 +109,8 @@ def _aggregate(hourly: dict) -> list[DayForecast]:
                 index=dp,
                 temp=round(sum(b["temps"]) / len(b["temps"])),
                 icon=_dominant_icon(b["codes"]),
-                precip_mm=round(b["precip"], 1),
-                gust_ms=round(b["gust"]),
+                precip_mm=None if b["precip"] is None else round(b["precip"], 1),
+                gust_ms=None if b["gust"] is None else round(b["gust"]),
             ))
         if dayparts:
             result.append(DayForecast(day=day, dayparts=dayparts))
@@ -124,6 +127,6 @@ def _which_daypart(hour: int) -> int | None:
 def _dominant_icon(codes: list[int]) -> str:
     """Pick the most significant (highest severity) condition in the window."""
     if not codes:
-        return "cloudy"
+        return "unknown"   # no data is not the same as overcast
     worst = max(codes, key=lambda c: _CODE_MAP.get(c, ("cloudy", 2))[1])
     return code_to_icon(worst)

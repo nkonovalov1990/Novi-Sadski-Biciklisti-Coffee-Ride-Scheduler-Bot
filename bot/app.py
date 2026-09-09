@@ -10,7 +10,7 @@ from zoneinfo import ZoneInfo
 from . import i18n
 from .config import Config
 from .store import Store
-from .telegram_api import TelegramClient
+from .telegram_api import TelegramClient, TelegramError
 from .text_render import render_morning_rich_html, render_morning_text
 from .weather import fetch_forecast
 
@@ -22,20 +22,34 @@ DEFAULT_POLL_OPTIONS = ["Вторник", "Среда", "Четверг", "Пя�
 
 
 def do_post(cfg: Config, tg: TelegramClient, store: Store, now: datetime,
-            chat_id: str | int | None = None) -> None:
-    """Post the morning forecast (text) followed by the poll."""
+            chat_id: str | int | None = None, week_key: str | None = None,
+            stage: str = "claimed") -> None:
+    """Post the morning forecast followed by the poll.
+
+    With a week_key the two sends are recorded as they happen, so a crash between
+    them resumes at the missing step instead of repeating the whole sequence. The
+    residual window is one send: if the process dies after Telegram accepted a
+    message but before the stage is written, that message is sent twice.
+    """
     target = chat_id or cfg.chat_id
     log.info("Fetching forecast for %s -> chat %s", cfg.city_name, target)
     days = fetch_forecast(cfg.latitude, cfg.longitude, cfg.timezone)
     if not days:
         raise RuntimeError("Open-Meteo returned no forecast days")
 
-    _send_forecast(cfg, tg, days, target)
+    if stage == "claimed":
+        _send_forecast(cfg, tg, days, target)
+        if week_key:
+            store.set_post_stage(week_key, "forecast")
+    else:
+        log.info("Forecast already sent for %s — resuming at the poll", week_key)
 
     options = cfg.poll_options or DEFAULT_POLL_OPTIONS
     poll_msg = tg.send_poll(cfg.poll_question, options, chat_id=target)
-    store.add_poll(int(poll_msg["chat"]["id"]), poll_msg["message_id"], now)
+    store.add_poll(int(poll_msg["chat"]["id"]), poll_msg["message_id"], now, "scheduled")
     log.info("Sent poll msg_id=%s with %d options", poll_msg["message_id"], len(options))
+    if week_key:
+        store.set_post_stage(week_key, "done")
 
 
 def _send_forecast(cfg: Config, tg: TelegramClient, days, target) -> None:
@@ -76,11 +90,12 @@ def post_table_test(cfg: Config, tg: TelegramClient, chat_id: str | int | None =
 
 def post_poll_only(cfg: Config, tg: TelegramClient, store: Store, now: datetime,
                    chat_id: str | int | None = None) -> None:
-    """Post just the poll (no image). Uses date-based options, no weather fetch."""
+    """Post just the poll, marked as a test so it can never swallow the weekly
+    result of the scheduled poll."""
     target = chat_id or cfg.chat_id
     options = cfg.poll_options or DEFAULT_POLL_OPTIONS
     poll_msg = tg.send_poll(cfg.poll_question, options, chat_id=target)
-    store.add_poll(int(poll_msg["chat"]["id"]), poll_msg["message_id"], now)
+    store.add_poll(int(poll_msg["chat"]["id"]), poll_msg["message_id"], now, "test")
     log.info("Sent poll only msg_id=%s -> chat %s", poll_msg["message_id"], target)
 
 
@@ -108,63 +123,103 @@ def pick_winner_weekday(options: list[dict], base: date) -> int | None:
 
 
 def process_open_polls(cfg: Config, tg: TelegramClient, store: Store, now: datetime,
-                       force: bool = False) -> None:
-    """Close polls and announce the coffee winner.
+                       force: bool = False, only_chat: int | None = None) -> None:
+    """Close due polls, capture their result, and announce the coffee winner.
 
-    The winner is read on the **same day the poll was published**, at/after
-    COFFEE_HOUR (e.g. Monday 20:00) — we don't wait for the 24h close. Closing the
-    poll at that point yields the final vote counts via stopPoll. A poll is also
-    closed (silently) once it exceeds POLL_OPEN_HOURS as a fallback (e.g. coffee
-    disabled, or the 20:00 window was missed — no announcement then). `force`
-    closes + announces immediately (used by the /closepoll test command).
+    Closing and capturing the result are a single database write, and sending the
+    announcement is a separate, retryable step — so neither a crash nor a network
+    blip between the two can lose the outcome. A poll whose close fails for a
+    transient reason stays open and is retried on the next pass; only a refusal
+    from Telegram (a 400 — poll already closed, message gone) ends its life, and
+    then the result is genuinely unrecoverable and logged as such.
+
+    Only the newest *scheduled* poll of a chat may announce, so a manual /poll
+    cannot swallow the weekly result. `force` (used by /closepoll) also allows a
+    test poll to announce, so the flow can be exercised.
     """
-    announced_chats: set[int] = set()  # at most one winner announcement per chat
-    for chat_id, message_id, created_at in store.open_polls():  # newest first
+    _flush_announcements(cfg, tg, store, now, only_chat)
+
+    due = []
+    for chat_id, message_id, created_at, kind in store.open_polls():  # newest first
+        if only_chat is not None and chat_id != only_chat:
+            continue  # a command may only ever touch the chat it came from
         announce_window = (cfg.coffee_enabled
                            and now.date() == created_at.date()
                            and now.hour >= cfg.coffee_hour)
         due_fallback = now - created_at >= timedelta(hours=cfg.poll_open_hours)
-        if not (force or announce_window or due_fallback):
-            continue
-        try:
-            poll = tg.stop_poll(message_id, chat_id=chat_id)  # final Poll w/ vote counts
-        except Exception as e:  # already closed/deleted
-            log.warning("Could not close poll %s in chat %s: %s", message_id, chat_id, e)
-            store.mark_poll_closed(chat_id, message_id)
-            continue
-        store.mark_poll_closed(chat_id, message_id)
-        log.info("Closed poll msg_id=%s in chat %s", message_id, chat_id)
+        if force or announce_window or due_fallback:
+            due.append((chat_id, message_id, created_at, kind,
+                        bool(force or announce_window)))
 
-        if chat_id in announced_chats:
-            continue  # an older duplicate poll: close silently, don't re-announce
-        if cfg.coffee_enabled and (force or announce_window):
-            announced_chats.add(chat_id)
-            wd = pick_winner_weekday(poll.get("options", []), created_at.date())
-            if wd is None:
-                log.info("No coffee winner for chat %s (no votes / not day options)", chat_id)
+    # one announcer per chat: the newest scheduled poll, or — only when forced —
+    # the newest poll of any kind
+    candidates: dict[int, int] = {}
+    for chat_id, message_id, _created, kind, _may in due:
+        if kind == "scheduled":
+            candidates.setdefault(chat_id, message_id)
+    if force:
+        for chat_id, message_id, _created, _kind, _may in due:
+            candidates.setdefault(chat_id, message_id)
+
+    for chat_id, message_id, created_at, kind, may_announce in due:
+        try:
+            poll = tg.stop_poll(message_id, chat_id=chat_id)
+        except TelegramError as e:
+            if e.is_permanent:
+                log.error("Poll %s in chat %s cannot be closed (%s); its votes are "
+                          "unrecoverable", message_id, chat_id, e.description or e)
+                store.save_poll_result(chat_id, message_id, None, announce=False)
             else:
-                _announce_with_retry(tg, i18n.coffee_text(wd, cfg.image_lang), chat_id)
-
-
-def _announce_with_retry(tg: TelegramClient, text: str, chat_id: int,
-                         attempts: int = 3, delay: float = 5.0) -> None:
-    """Send the winner announcement, retrying on transient failures.
-
-    By this point the poll is already closed, so a failed send can't be replayed
-    on a later pass (stopPoll returns the vote counts only once) — retry inline,
-    and never propagate: one chat's failure must not abort the poll loop.
-    """
-    for attempt in range(1, attempts + 1):
-        try:
-            tg.send_message(text, chat_id=chat_id)
-            log.info("Announced coffee winner -> chat %s", chat_id)
-            return
+                log.warning("Closing poll %s in chat %s failed, will retry: %s",
+                            message_id, chat_id, e)
+            continue
         except Exception as e:
-            log.warning("Announce attempt %d/%d failed for chat %s: %s",
-                        attempt, attempts, chat_id, e)
-            if attempt < attempts:
-                time.sleep(delay)
-    log.error("Giving up announcing coffee winner to chat %s", chat_id)
+            log.warning("Closing poll %s in chat %s failed, will retry: %s",
+                        message_id, chat_id, e)
+            continue
+
+        announce = (cfg.coffee_enabled and may_announce
+                    and candidates.get(chat_id) == message_id)
+        winner = (pick_winner_weekday(poll.get("options", []), created_at.date())
+                  if announce else None)
+        store.save_poll_result(chat_id, message_id, winner, announce=announce)
+        log.info("Closed poll msg_id=%s in chat %s (kind=%s, winner=%s)",
+                 message_id, chat_id, kind, winner)
+
+    _flush_announcements(cfg, tg, store, now, only_chat)
+
+
+# An announcement older than this is stale — the week it belonged to has moved on.
+ANNOUNCE_MAX_AGE = timedelta(hours=36)
+
+
+def _flush_announcements(cfg: Config, tg: TelegramClient, store: Store,
+                         now: datetime, only_chat: int | None = None) -> None:
+    """Send every captured-but-unsent result. Runs on each pass, so a failure here
+    simply means the announcement waits for the next one instead of being lost."""
+    for chat_id, message_id, winner, created_at in store.pending_announcements():
+        if only_chat is not None and chat_id != only_chat:
+            continue
+        if now - created_at > ANNOUNCE_MAX_AGE:
+            log.warning("Dropping stale announcement for chat %s (poll from %s)",
+                        chat_id, created_at.date())
+            store.mark_announced(chat_id, message_id)
+            continue
+        try:
+            tg.send_message(i18n.coffee_text(winner, cfg.image_lang), chat_id=chat_id)
+        except TelegramError as e:
+            if e.is_permanent:
+                log.error("Announcement to chat %s refused (%s); dropping",
+                          chat_id, e.description or e)
+                store.mark_announced(chat_id, message_id)
+            else:
+                log.warning("Announcement to chat %s still pending: %s", chat_id, e)
+            continue
+        except Exception as e:
+            log.warning("Announcement to chat %s still pending: %s", chat_id, e)
+            continue
+        store.mark_announced(chat_id, message_id)
+        log.info("Announced coffee winner weekday=%d -> chat %s", winner, chat_id)
 
 
 def cancel_coffee(cfg: Config, tg: TelegramClient, store: Store, now: datetime,
@@ -215,11 +270,18 @@ def scheduled_pass(cfg: Config, tg: TelegramClient, store: Store, now: datetime)
 
     if now.weekday() == cfg.post_weekday and now.hour >= cfg.post_hour:
         week_key = now.strftime("%G-W%V")
-        if store.has_post(week_key):
+        stage = store.post_stage(week_key)
+        if stage == "done":
             return
+        if stage is None:
+            if not store.claim_post(week_key, now):
+                log.info("Week %s claimed by another worker — standing down", week_key)
+                return
+            stage = "claimed"
+        else:
+            log.info("Resuming an interrupted post for %s at stage %r", week_key, stage)
         log.info("Scheduled slot hit — posting for %s", week_key)
-        do_post(cfg, tg, store, now)
-        store.mark_post(week_key, now)
+        do_post(cfg, tg, store, now, week_key=week_key, stage=stage)
 
 
 def run_tick(cfg: Config) -> None:
@@ -250,7 +312,6 @@ def run_close_due(cfg: Config) -> None:
 # --- always-on worker: handles commands AND the weekly schedule in one process ---
 
 _COMMANDS = [
-    ("forecast", "Forecast text + poll into this chat now"),
     ("weather", "Forecast text only (no poll)"),
     ("table", "Rich-message table view (Bot API 10.1, test)"),
     ("poll", "Example coffee poll only (no forecast)"),
@@ -264,14 +325,13 @@ _COMMANDS = [
 # Every command token (incl. aliases) the bot acts on — used to decide whether to
 # delete the triggering command message.
 _KNOWN_COMMANDS = {
-    "forecast", "post", "weather", "text", "table", "md", "poll", "testpoll",
+    "weather", "text", "table", "md", "poll", "testpoll",
     "closepoll", "cancel", "cancel-publication-of-voting-results", "cancelcoffee",
     "chatid", "ping", "help", "start",
 }
 
 _HELP = (
     "🚲☕ <b>Coffee Ride bot</b>\n"
-    "/forecast — прогноз (текст) + опрос сюда\n"
     "/weather — только текстовый прогноз\n"
     "/table — тестовый вид: rich-таблица (Bot API 10.1)\n"
     "/poll — только опрос (тестовый)\n"
@@ -297,6 +357,14 @@ def run_serve(cfg: Config) -> None:
     except Exception as e:
         log.warning("setMyCommands failed: %s", e)
 
+    try:
+        bot_username = tg.get_me().get("username")
+        log.info("Bot username: @%s", bot_username)
+    except Exception as e:
+        bot_username = None
+        log.warning("getMe failed (%s) — commands addressed to other bots in the "
+                    "same chat cannot be told apart and will still run", e)
+
     if cfg.admin_user_ids:
         log.info("Command access restricted to user ids: %s", cfg.admin_user_ids)
     else:
@@ -318,7 +386,11 @@ def run_serve(cfg: Config) -> None:
             time.sleep(3)
         for upd in updates:
             offset = upd["update_id"] + 1
-            _handle_update(cfg, tg, store, tz, upd)
+            try:
+                _handle_update(cfg, tg, store, tz, upd, bot_username)
+            except Exception:
+                # one bad update must never take the whole service down
+                log.exception("Update %s failed", upd.get("update_id"))
 
         # run the scheduled pass at most once per hour (also once right at startup)
         now = datetime.now(tz)
@@ -371,7 +443,7 @@ def _is_authorized(cfg: Config, tg: TelegramClient, chat_id: int,
     return user_id in admins
 
 
-def _handle_update(cfg, tg, store, tz, upd) -> None:
+def _handle_update(cfg, tg, store, tz, upd, bot_username: str | None = None) -> None:
     msg = upd.get("message")
     if not msg:
         return
@@ -381,7 +453,14 @@ def _handle_update(cfg, tg, store, tz, upd) -> None:
     chat_id = msg["chat"]["id"]
     chat_type = msg["chat"].get("type", "")
     user_id = (msg.get("from") or {}).get("id")
-    cmd = text.split()[0].lstrip("/").split("@")[0].lower()
+
+    # "/cmd@SomeBot" is addressed to that bot only. Bail out before deleting or
+    # running anything — a command meant for another bot is none of our business.
+    cmd, _, addressee = text.split()[0].lstrip("/").partition("@")
+    cmd = cmd.lower()
+    if addressee and bot_username and addressee.lower() != bot_username.lower():
+        log.debug("Ignoring /%s addressed to @%s", cmd, addressee)
+        return
     if cmd not in _KNOWN_COMMANDS:
         return
 
@@ -399,14 +478,9 @@ def _handle_update(cfg, tg, store, tz, upd) -> None:
         log.info("Ignored /%s from non-admin user %s in chat %s", cmd, user_id, chat_id)
         return
 
-    if cmd == "chatid":
-        tg.send_message(f"Chat id: <code>{chat_id}</code>", chat_id=chat_id)
-        return
-
     try:
-        if cmd in ("forecast", "post"):
-            tg.send_message("⏳ Собираю прогноз…", chat_id=chat_id)
-            do_post(cfg, tg, store, datetime.now(tz), chat_id=chat_id)
+        if cmd == "chatid":
+            tg.send_message(f"Chat id: <code>{chat_id}</code>", chat_id=chat_id)
         elif cmd in ("weather", "text"):
             post_forecast_text(cfg, tg, chat_id=chat_id)
         elif cmd in ("table", "md"):
@@ -414,7 +488,8 @@ def _handle_update(cfg, tg, store, tz, upd) -> None:
         elif cmd in ("poll", "testpoll"):
             post_poll_only(cfg, tg, store, datetime.now(tz), chat_id=chat_id)
         elif cmd == "closepoll":
-            process_open_polls(cfg, tg, store, datetime.now(tz), force=True)
+            process_open_polls(cfg, tg, store, datetime.now(tz),
+                               force=True, only_chat=chat_id)
             tg.send_message("✅ Опрос закрыт, итог подведён.", chat_id=chat_id)
         elif cmd in ("cancel", "cancel-publication-of-voting-results", "cancelcoffee"):
             cancel_coffee(cfg, tg, store, datetime.now(tz), chat_id)
@@ -422,6 +497,12 @@ def _handle_update(cfg, tg, store, tz, upd) -> None:
             tg.send_message("pong ✅", chat_id=chat_id)
         elif cmd in ("help", "start"):
             tg.send_message(_HELP, chat_id=chat_id)
-    except Exception as e:
+    except Exception:
+        # details only to the log (already token-redacted); the chat gets a short,
+        # markup-free line, and even that is best-effort
         log.exception("Command /%s failed", cmd)
-        tg.send_message(f"⚠️ Ошибка команды: {e}", chat_id=chat_id)
+        try:
+            tg.send_message("⚠️ Не удалось выполнить команду.",
+                            chat_id=chat_id, parse_mode=None)
+        except Exception:
+            log.warning("Could not report the failure of /%s to chat %s", cmd, chat_id)

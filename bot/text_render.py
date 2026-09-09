@@ -23,6 +23,7 @@ EMOJI = {
     "rain": "🌧️",
     "snow": "🌨️",
     "thunder": "⛈️",
+    "unknown": "·",     # the forecast carried no weather code for this window
 }
 
 
@@ -34,9 +35,14 @@ def _temp(t: int) -> str:
     return f"{t:+d}°C"
 
 
-def _mm(v: float) -> str:
+UNKNOWN = "—"   # a value the forecast did not provide; never shown as a zero
+
+
+def _mm(v: float | None) -> str:
     """One decimal, so the column is a fixed 4 characters (0,0 … 99,9). Only an
     absurd downpour (100 mm in one morning) falls back to whole millimetres."""
+    if v is None:
+        return UNKNOWN
     return f"{v:.0f}" if v >= 100 else f"{v:.1f}".replace(".", ",")
 
 
@@ -45,9 +51,10 @@ MAX_DROPS = 5  # a 2-cell glyph each, so the tail has to stop somewhere
 TEMP_W = 3     # width of the temperature field: "+28", " -8", "  0"
 
 
-def _drops(v: float) -> int:
-    """Rain for the text view: one droplet per whole millimetre, none below 1 mm."""
-    return min(int(v), MAX_DROPS)
+def _drops(v: float | None) -> int:
+    """Rain for the text view: one droplet per whole millimetre, none below 1 mm
+    and none at all when the amount is unknown."""
+    return 0 if v is None else min(int(v), MAX_DROPS)
 
 # Tally bars for the rich table. A table column stretches to its widest cell, so
 # every scale is capped — past the cap the number beside the bar carries the detail.
@@ -59,25 +66,33 @@ def _clip(n: int) -> str:
     return TALLY * max(0, min(n, MAX_TALLY))
 
 
-def _relative_tally(values: list[float]) -> list[str]:
+def _num(v) -> str:
+    """A value for a table cell — never the literal word None."""
+    return UNKNOWN if v is None else str(v)
+
+
+def _relative_tally(values: list[float | None]) -> list[str]:
     """Compared within the week: one bar for the lowest value of the column, the full
     MAX_TALLY for the highest, everything between spread evenly and rounded. Absolute
     bars would be meaningless here — 30 °C is not "30 units of warm", and a fixed bar
     per m/s pins every ordinary breeze to the cap. With all values equal they are all
     the minimum, so they all get one bar."""
-    if not values:
-        return []
-    lo, hi = min(values), max(values)
+    known = [v for v in values if v is not None]
+    if not known:
+        return ["" for _ in values]
+    lo, hi = min(known), max(known)
     if hi == lo:
-        return [TALLY for _ in values]
+        return ["" if v is None else TALLY for v in values]
     span = hi - lo
-    return [TALLY * (1 + int((v - lo) / span * (MAX_TALLY - 1) + 0.5)) for v in values]
+    return ["" if v is None
+            else TALLY * (1 + int((v - lo) / span * (MAX_TALLY - 1) + 0.5))
+            for v in values]
 
 
 def _rain_tally(precips: list[float]) -> list[str]:
     """Rain on an absolute scale — one bar per whole millimetre, nothing when dry.
     Absolute because relative scaling would draw a week of drizzle as a downpour."""
-    return ["" if v <= 0 else _clip(int(v)) for v in precips]
+    return ["" if v is None or v <= 0 else _clip(int(v)) for v in precips]
 
 
 def _morning(day: DayForecast):
@@ -111,20 +126,21 @@ def render_morning_text(days: list[DayForecast], lang: str = "en") -> str:
 
     entries = [(day, m) for day in days if (m := _morning(day))]
     bars = _bars([m.temp for _, m in entries])
-    # width of the mm column follows the week too: a dry week needs no room for
-    # a two-digit downpour
-    mm_w = max((len(_mm(m.precip_mm)) for _, m in entries), default=3)
+    # the rain cell carries its own unit, so an unknown amount can be a bare "—"
+    # rather than a nonsensical "—mm"; the column width follows the week
+    rain_cells = [UNKNOWN if m.precip_mm is None else f"{_mm(m.precip_mm)}{u_mm}"
+                  for _, m in entries]
+    mm_w = max((len(c) for c in rain_cells), default=3)
 
     lines = []
-    for (day, m), bar in zip(entries, bars):
+    for (day, m), bar, cell in zip(entries, bars, rain_cells):
         name = weekdays[day.day.weekday()]
         temp = (f"{m.temp:+d}" if m.temp else "0").rjust(TEMP_W)  # no "+0"
         # the droplets trail at the end, where a variable length breaks no column
         n = _drops(m.precip_mm)
         rain = f" {DROP * n}" if n else ""
         lines.append(
-            f"{name} {_emoji(m.icon)} {temp}\u00b0C {bar} "
-            f"{_mm(m.precip_mm):>{mm_w}}{u_mm}{rain}"
+            f"{name} {_emoji(m.icon)} {temp}\u00b0C {bar} {cell:>{mm_w}}{rain}"
         )
     body = html.escape("\n".join(lines))
     return f"<b>{html.escape(title)}</b>\n<pre>{body}</pre>"
@@ -172,7 +188,7 @@ def render_morning_rich_html(days: list[DayForecast], lang: str = "en") -> str:
             f'<td align="center">{esc(_emoji(m.icon))}</td>'
             f'<td align="right">{esc(temp)}</td><td align="left">{tg}</td>'
             f'<td align="right">{esc(_mm(m.precip_mm))}</td><td align="left">{rg}</td>'
-            f'<td align="right">{esc(m.gust_ms)}</td><td align="left">{wg}</td>'
+            f'<td align="right">{esc(_num(m.gust_ms))}</td><td align="left">{wg}</td>'
             "</tr>"
         )
 

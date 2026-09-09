@@ -179,7 +179,9 @@ def render_forecast(days: list[DayForecast], city_name: str, lang: str = "en") -
 
         # column 3: precipitation
         (x0, cx, x1) = col_x[3]
-        if morning.precip_mm <= 0:
+        if morning.precip_mm is None:
+            d.text((cx, rcy), "—", font=f_val, fill=MUTED, anchor="mm")
+        elif morning.precip_mm <= 0:
             d.text((cx, rcy), "0", font=f_val, fill=MUTED, anchor="mm")
         else:
             txt = "<0.1" if morning.precip_mm < 0.1 else _fmt_mm(morning.precip_mm)
@@ -187,7 +189,8 @@ def render_forecast(days: list[DayForecast], city_name: str, lang: str = "en") -
 
         # column 4: wind gusts
         (x0, cx, x1) = col_x[4]
-        d.text((cx, rcy), str(morning.gust_ms), font=f_val, fill=INK, anchor="mm")
+        d.text((cx, rcy), "—" if morning.gust_ms is None else str(morning.gust_ms),
+               font=f_val, fill=INK, anchor="mm")
 
     # ---- grid lines ----
     for (x0, cx, x1) in col_x:
