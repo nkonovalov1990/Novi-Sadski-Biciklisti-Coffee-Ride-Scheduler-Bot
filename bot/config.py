@@ -24,6 +24,8 @@ class Config:
     post_hour: int         # 0..23
     poll_question: str
     poll_options: list[str]
+    place_question: str
+    place_options: list[str]
     poll_open_hours: int
     coffee_enabled: bool
     coffee_hour: int
@@ -47,6 +49,11 @@ class Config:
                 "Когда кафа? Можно выбрать несколько вариантов",
             ),
             poll_options=[o.strip() for o in _get("POLL_OPTIONS", "").split(",") if o.strip()],
+            place_question=_get(
+                "PLACE_QUESTION",
+                "Где кафа? Можно выбрать несколько вариантов",
+            ),
+            place_options=[o.strip() for o in _get("PLACE_OPTIONS", "").split(",") if o.strip()],
             poll_open_hours=int(_get("POLL_OPEN_HOURS", "24")),
             coffee_enabled=_get("COFFEE_ENABLED", "true").lower() in ("1", "true", "yes"),
             coffee_hour=int(_get("COFFEE_HOUR", "20")),

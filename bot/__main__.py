@@ -2,12 +2,12 @@
 
 Commands:
   serve       Run the bot as an always-on service: respond to chat commands
-              (/forecast, /weather, /poll, …) AND do the weekly post, the
+              (/weather, /table, /poll, …) AND do the weekly post, the
               same-day winner announcement at COFFEE_HOUR, and poll closing.
               This is the recommended Railway deployment.
   tick        One-shot scheduled pass (post if due + announce/close due polls).
               For a Railway *cron* deployment instead of `serve`.
-  post        Post the forecast + poll right now to TELEGRAM_CHAT_ID (CLI).
+  post        Post the forecast + both polls right now to TELEGRAM_CHAT_ID (CLI).
   close-due   Close polls past their window now (without posting).
   preview     Preview without Telegram: --text / --table print to stdout, no
               flag renders the legacy PNG. Add --sample for offline data.

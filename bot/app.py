@@ -1,4 +1,4 @@
-"""Orchestration: weekly forecast + poll, same-day winner announcement at
+"""Orchestration: weekly forecast + day/place polls, same-day result at
 COFFEE_HOUR, poll closing, and the chat-command loop."""
 from __future__ import annotations
 
@@ -20,14 +20,53 @@ log = logging.getLogger("bot")
 # Fixed poll options. Override with the POLL_OPTIONS env var (comma-separated).
 DEFAULT_POLL_OPTIONS = ["Вторник", "Среда", "Четверг", "Пятница"]
 
+# Where to meet. Unlike the day poll this one lets voters add their own answer,
+# so the list below is a starting point, not the final set. Override with
+# PLACE_OPTIONS (comma-separated).
+DEFAULT_PLACE_OPTIONS = [
+    "Рибарско острво",
+    "Футошки Парк",
+    "Дечје игралиште код Градске плаже «Штранд»",
+]
+
+
+def _option_map(poll: dict) -> list[tuple[str, str]]:
+    """(persistent_id, text) from a sendPoll reply or a 'poll' update. Persistent
+    ids are the stable handle: the 0-based option_ids shift as options are added."""
+    return [(o["persistent_id"], o.get("text", ""))
+            for o in (poll.get("options") or []) if o.get("persistent_id")]
+
+
+def _send_tracked_poll(tg: TelegramClient, store: Store, now: datetime, target,
+                       *, question: str, options: list[str], kind: str, role: str,
+                       allow_adding_options: bool = False,
+                       parent_message_id: int | None = None) -> tuple[int, int]:
+    """Send a poll and record everything the announcement will later need: the
+    message, Telegram's own poll id, and what each option id means."""
+    msg = tg.send_poll(question, options, chat_id=target,
+                       allow_adding_options=allow_adding_options)
+    chat_id = int(msg["chat"]["id"])
+    message_id = msg["message_id"]
+    poll = msg.get("poll") or {}
+    poll_id = poll.get("id")
+    store.add_poll(chat_id, message_id, now, kind, poll_id, role, parent_message_id)
+    if poll_id:
+        store.save_poll_options(poll_id, _option_map(poll))
+    else:
+        log.warning("sendPoll reply carried no poll id — per-voter tracking is off "
+                    "for message %s in chat %s", message_id, chat_id)
+    log.info("Sent %s poll msg_id=%s (%d options, kind=%s) -> chat %s",
+             role, message_id, len(options), kind, chat_id)
+    return chat_id, message_id
+
 
 def do_post(cfg: Config, tg: TelegramClient, store: Store, now: datetime,
             chat_id: str | int | None = None, week_key: str | None = None,
             stage: str = "claimed") -> None:
-    """Post the morning forecast followed by the poll.
+    """Post the morning forecast, then the day poll, then the place poll.
 
-    With a week_key the two sends are recorded as they happen, so a crash between
-    them resumes at the missing step instead of repeating the whole sequence. The
+    With a week_key each send is recorded as it happens, so a crash between them
+    resumes at the missing step instead of repeating the whole sequence. The
     residual window is one send: if the process dies after Telegram accepted a
     message but before the stage is written, that message is sent twice.
     """
@@ -41,13 +80,36 @@ def do_post(cfg: Config, tg: TelegramClient, store: Store, now: datetime,
         _send_forecast(cfg, tg, days, target)
         if week_key:
             store.set_post_stage(week_key, "forecast")
+        stage = "forecast"
     else:
-        log.info("Forecast already sent for %s — resuming at the poll", week_key)
+        log.info("Forecast already sent for %s — resuming", week_key)
 
-    options = cfg.poll_options or DEFAULT_POLL_OPTIONS
-    poll_msg = tg.send_poll(cfg.poll_question, options, chat_id=target)
-    store.add_poll(int(poll_msg["chat"]["id"]), poll_msg["message_id"], now, "scheduled")
-    log.info("Sent poll msg_id=%s with %d options", poll_msg["message_id"], len(options))
+    if stage == "forecast":
+        day_chat, day_msg = _send_tracked_poll(
+            tg, store, now, target,
+            question=cfg.poll_question,
+            options=cfg.poll_options or DEFAULT_POLL_OPTIONS,
+            kind="scheduled", role="day")
+        if week_key:
+            store.set_post_day_poll(week_key, day_chat, day_msg)
+            store.set_post_stage(week_key, "day")
+    else:
+        parent = store.post_day_poll(week_key) if week_key else None
+        if parent is None:
+            # nothing to hang the place poll on; better a day-only week than a
+            # place poll that can never be cross-referenced
+            log.error("Resuming %s past the day poll, but it was never recorded "
+                      "— skipping the place poll", week_key)
+            if week_key:
+                store.set_post_stage(week_key, "done")
+            return
+        _day_chat, day_msg = parent
+
+    _send_tracked_poll(tg, store, now, target,
+                       question=cfg.place_question,
+                       options=cfg.place_options or DEFAULT_PLACE_OPTIONS,
+                       kind="scheduled", role="place",
+                       allow_adding_options=True, parent_message_id=day_msg)
     if week_key:
         store.set_post_stage(week_key, "done")
 
@@ -90,13 +152,19 @@ def post_table_test(cfg: Config, tg: TelegramClient, chat_id: str | int | None =
 
 def post_poll_only(cfg: Config, tg: TelegramClient, store: Store, now: datetime,
                    chat_id: str | int | None = None) -> None:
-    """Post just the poll, marked as a test so it can never swallow the weekly
-    result of the scheduled poll."""
+    """Post both weekly polls without the forecast, marked as a test so they can
+    never swallow the result of the scheduled ones."""
     target = chat_id or cfg.chat_id
-    options = cfg.poll_options or DEFAULT_POLL_OPTIONS
-    poll_msg = tg.send_poll(cfg.poll_question, options, chat_id=target)
-    store.add_poll(int(poll_msg["chat"]["id"]), poll_msg["message_id"], now, "test")
-    log.info("Sent poll only msg_id=%s -> chat %s", poll_msg["message_id"], target)
+    _chat, day_msg = _send_tracked_poll(
+        tg, store, now, target,
+        question=cfg.poll_question,
+        options=cfg.poll_options or DEFAULT_POLL_OPTIONS,
+        kind="test", role="day")
+    _send_tracked_poll(tg, store, now, target,
+                       question=cfg.place_question,
+                       options=cfg.place_options or DEFAULT_PLACE_OPTIONS,
+                       kind="test", role="place",
+                       allow_adding_options=True, parent_message_id=day_msg)
 
 
 def pick_winner_weekday(options: list[dict], base: date) -> int | None:
@@ -122,6 +190,73 @@ def pick_winner_weekday(options: list[dict], base: date) -> int | None:
     return winners[0][2]
 
 
+def _stop_poll(tg: TelegramClient, p) -> tuple[str, dict | None]:
+    """Close one poll. 'ok' with the closed poll, 'gone' when Telegram refuses for
+    good (already closed, message deleted), 'retry' for anything transient."""
+    try:
+        return "ok", tg.stop_poll(p.message_id, chat_id=p.chat_id)
+    except TelegramError as e:
+        if e.is_permanent:
+            log.error("Poll %s in chat %s cannot be closed (%s)",
+                      p.message_id, p.chat_id, e.description or e)
+            return "gone", None
+        log.warning("Closing poll %s in chat %s failed, will retry: %s",
+                    p.message_id, p.chat_id, e)
+        return "retry", None
+    except Exception as e:
+        log.warning("Closing poll %s in chat %s failed, will retry: %s",
+                    p.message_id, p.chat_id, e)
+        return "retry", None
+
+
+def _forget(store: Store, *polls) -> None:
+    """Drop the ballots of finished polls. Safe once the result is persisted: the
+    announcement carries pre-rendered text, not a promise to recount."""
+    for p in polls:
+        if p is not None and p.poll_id:
+            store.drop_poll_data(p.poll_id)
+
+
+def _place_result(cfg: Config, store: Store, day_poll, place_poll,
+                  winner: int | None) -> str | None:
+    """The location part of the announcement, counting only the ballots of people
+    who voted for the winning day.
+
+    The winning day comes from Telegram's own counts; the cohort and the place
+    tally come from poll_answer updates this bot recorded. If the bot was down
+    while somebody voted, that vote still counts toward the day but is invisible
+    here — a poll's ballots cannot be read back after the fact.
+    """
+    if winner is None or place_poll is None:
+        return None
+    if not day_poll.poll_id or not place_poll.poll_id:
+        log.warning("Missing poll ids for the pair in chat %s — no ballots to "
+                    "cross-reference", day_poll.chat_id)
+        return i18n.place_block(None, [], winner, cfg.image_lang)
+
+    wanted = {pid for pid, text in store.poll_options(day_poll.poll_id)
+              if i18n.name_to_weekday(text) == winner}
+    cohort = {voter for voter, picks in store.votes_for(day_poll.poll_id).items()
+              if wanted & set(picks)}
+
+    counts: dict[str, int] = {}
+    for voter, picks in store.votes_for(place_poll.poll_id).items():
+        if voter not in cohort:
+            continue
+        for pid in set(picks):
+            counts[pid] = counts.get(pid, 0) + 1
+
+    # built in the poll's own order and sorted by count alone: Python's sort is
+    # stable, so a tie goes to whichever place appears first in the poll
+    tally = [(text, counts[pid]) for pid, text
+             in store.poll_options(place_poll.poll_id) if counts.get(pid)]
+    tally.sort(key=lambda t: -t[1])
+    log.info("Place tally for weekday=%d in chat %s: cohort=%d, %s",
+             winner, day_poll.chat_id, len(cohort), tally)
+    return i18n.place_block(tally[0][0] if tally else None, tally,
+                            winner, cfg.image_lang)
+
+
 def process_open_polls(cfg: Config, tg: TelegramClient, store: Store, now: datetime,
                        force: bool = False, only_chat: int | None = None) -> None:
     """Close due polls, capture their result, and announce the coffee winner.
@@ -133,58 +268,90 @@ def process_open_polls(cfg: Config, tg: TelegramClient, store: Store, now: datet
     from Telegram (a 400 — poll already closed, message gone) ends its life, and
     then the result is genuinely unrecoverable and logged as such.
 
-    Only the newest *scheduled* poll of a chat may announce, so a manual /poll
-    cannot swallow the weekly result. `force` (used by /closepoll) also allows a
-    test poll to announce, so the flow can be exercised.
+    Each weekly post is a pair: a day poll and a place poll pointing at it. The
+    pair is closed together, place first — the place poll's ballots are already
+    stored locally, so failing there costs nothing, while closing the day poll is
+    the irreversible step.
+
+    Only the newest *scheduled* day poll of a chat may announce, so a manual
+    /poll cannot swallow the weekly result. `force` (used by /closepoll) also
+    allows a test poll to announce, so the flow can be exercised.
     """
     _flush_announcements(cfg, tg, store, now, only_chat)
 
-    due = []
-    for chat_id, message_id, created_at, kind in store.open_polls():  # newest first
-        if only_chat is not None and chat_id != only_chat:
-            continue  # a command may only ever touch the chat it came from
-        announce_window = (cfg.coffee_enabled
-                           and now.date() == created_at.date()
+    polls = [p for p in store.open_polls()          # newest first
+             if only_chat is None or p.chat_id == only_chat]
+
+    def due(p) -> tuple[bool, bool]:
+        """(act on it now, may it announce)"""
+        announce_window = (cfg.coffee_enabled and now.date() == p.created_at.date()
                            and now.hour >= cfg.coffee_hour)
-        due_fallback = now - created_at >= timedelta(hours=cfg.poll_open_hours)
-        if force or announce_window or due_fallback:
-            due.append((chat_id, message_id, created_at, kind,
-                        bool(force or announce_window)))
+        expired = now - p.created_at >= timedelta(hours=cfg.poll_open_hours)
+        return (force or announce_window or expired,
+                bool(force or announce_window))
 
-    # one announcer per chat: the newest scheduled poll, or — only when forced —
-    # the newest poll of any kind
+    day_polls = [p for p in polls if p.role == "day"]
+    # one announcer per chat: the newest scheduled day poll, or — only when
+    # forced — the newest day poll of any kind
     candidates: dict[int, int] = {}
-    for chat_id, message_id, _created, kind, _may in due:
-        if kind == "scheduled":
-            candidates.setdefault(chat_id, message_id)
+    for p in day_polls:
+        if p.kind == "scheduled":
+            candidates.setdefault(p.chat_id, p.message_id)
     if force:
-        for chat_id, message_id, _created, _kind, _may in due:
-            candidates.setdefault(chat_id, message_id)
+        for p in day_polls:
+            candidates.setdefault(p.chat_id, p.message_id)
 
-    for chat_id, message_id, created_at, kind, may_announce in due:
-        try:
-            poll = tg.stop_poll(message_id, chat_id=chat_id)
-        except TelegramError as e:
-            if e.is_permanent:
-                log.error("Poll %s in chat %s cannot be closed (%s); its votes are "
-                          "unrecoverable", message_id, chat_id, e.description or e)
-                store.save_poll_result(chat_id, message_id, None, announce=False)
-            else:
-                log.warning("Closing poll %s in chat %s failed, will retry: %s",
-                            message_id, chat_id, e)
+    handled: set[tuple[int, int]] = set()
+
+    for p in day_polls:
+        should, may_announce = due(p)
+        if not should:
             continue
-        except Exception as e:
-            log.warning("Closing poll %s in chat %s failed, will retry: %s",
-                        message_id, chat_id, e)
+
+        place = store.child_place_poll(p.chat_id, p.message_id)
+        if place is not None:
+            handled.add((place.chat_id, place.message_id))
+            if not place.closed:
+                status, _ = _stop_poll(tg, place)
+                if status == "retry":
+                    continue  # nothing closed yet — try the pair again next pass
+                store.close_poll_silently(place.chat_id, place.message_id)
+
+        status, poll = _stop_poll(tg, p)
+        if status == "retry":
+            continue
+        if status == "gone":
+            log.error("Votes for poll %s in chat %s are unrecoverable",
+                      p.message_id, p.chat_id)
+            store.save_poll_result(p.chat_id, p.message_id, None, announce=False)
+            _forget(store, p, place)
             continue
 
         announce = (cfg.coffee_enabled and may_announce
-                    and candidates.get(chat_id) == message_id)
-        winner = (pick_winner_weekday(poll.get("options", []), created_at.date())
+                    and candidates.get(p.chat_id) == p.message_id)
+        winner = (pick_winner_weekday(poll.get("options", []), p.created_at.date())
                   if announce else None)
-        store.save_poll_result(chat_id, message_id, winner, announce=announce)
+        place_text = _place_result(cfg, store, p, place, winner)
+        store.save_poll_result(p.chat_id, p.message_id, winner, announce, place_text)
         log.info("Closed poll msg_id=%s in chat %s (kind=%s, winner=%s)",
-                 message_id, chat_id, kind, winner)
+                 p.message_id, p.chat_id, p.kind, winner)
+        _forget(store, p, place)
+
+    # place polls nobody claimed above (their day poll was closed in an earlier
+    # pass, or never existed) — reaped quietly; they never announce anything
+    for p in polls:
+        if p.role != "place" or (p.chat_id, p.message_id) in handled:
+            continue
+        should, _ = due(p)
+        if not should:
+            continue
+        status, _ = _stop_poll(tg, p)
+        if status == "retry":
+            continue
+        store.close_poll_silently(p.chat_id, p.message_id)
+        _forget(store, p)
+        log.info("Closed stray place poll msg_id=%s in chat %s",
+                 p.message_id, p.chat_id)
 
     _flush_announcements(cfg, tg, store, now, only_chat)
 
@@ -197,7 +364,7 @@ def _flush_announcements(cfg: Config, tg: TelegramClient, store: Store,
                          now: datetime, only_chat: int | None = None) -> None:
     """Send every captured-but-unsent result. Runs on each pass, so a failure here
     simply means the announcement waits for the next one instead of being lost."""
-    for chat_id, message_id, winner, created_at in store.pending_announcements():
+    for chat_id, message_id, winner, place_text, created_at in store.pending_announcements():
         if only_chat is not None and chat_id != only_chat:
             continue
         if now - created_at > ANNOUNCE_MAX_AGE:
@@ -205,8 +372,13 @@ def _flush_announcements(cfg: Config, tg: TelegramClient, store: Store,
                         chat_id, created_at.date())
             store.mark_announced(chat_id, message_id)
             continue
+        text = i18n.coffee_text(winner, cfg.image_lang)
+        if place_text:
+            # rendered when the polls were closed, so a retry can never disagree
+            # with the attempt that failed
+            text = f"{text}\n{place_text}"
         try:
-            tg.send_message(i18n.coffee_text(winner, cfg.image_lang), chat_id=chat_id)
+            tg.send_message(text, chat_id=chat_id)
         except TelegramError as e:
             if e.is_permanent:
                 log.error("Announcement to chat %s refused (%s); dropping",
@@ -244,17 +416,18 @@ def cancel_coffee(cfg: Config, tg: TelegramClient, store: Store, now: datetime,
             log.warning("Could not close poll %s in chat %s on cancel: %s",
                         message_id, chat_id, e)
     store.mark_poll_cancelled(chat_id, message_id)
-    # sweep any other still-open polls in this chat (e.g. a stray manual /poll),
-    # so nothing in this chat can announce a winner later
-    for cid, mid, _created in store.open_polls():
-        if cid != chat_id or mid == message_id:
+    # sweep every other still-open poll in this chat — the week's place poll and
+    # any stray manual one — so nothing here can announce a winner later
+    for other in store.open_polls():
+        if other.chat_id != chat_id or other.message_id == message_id:
             continue
         try:
-            tg.stop_poll(mid, chat_id=cid)
+            tg.stop_poll(other.message_id, chat_id=other.chat_id)
         except Exception as e:
             log.warning("Could not close extra poll %s in chat %s on cancel: %s",
-                        mid, cid, e)
-        store.mark_poll_cancelled(cid, mid)
+                        other.message_id, other.chat_id, e)
+        store.mark_poll_cancelled(other.chat_id, other.message_id)
+        _forget(store, other)
     # no public notice — cancellation is silent by request
     log.info("Coffee cancelled for chat %s (poll msg_id=%s)", chat_id, message_id)
 
@@ -314,7 +487,7 @@ def run_close_due(cfg: Config) -> None:
 _COMMANDS = [
     ("weather", "Forecast text only (no poll)"),
     ("table", "Rich-message table view (Bot API 10.1, test)"),
-    ("poll", "Example coffee poll only (no forecast)"),
+    ("poll", "Example polls — day + place, no forecast"),
     ("closepoll", "Close the open poll now and announce the winner (test)"),
     ("cancel", "Cancel this week's coffee — the result won't be published"),
     ("chatid", "Show this chat's id"),
@@ -334,7 +507,7 @@ _HELP = (
     "🚲☕ <b>Coffee Ride bot</b>\n"
     "/weather — только текстовый прогноз\n"
     "/table — тестовый вид: rich-таблица (Bot API 10.1)\n"
-    "/poll — только опрос (тестовый)\n"
+    "/poll — только опросы: день и место (тестовые)\n"
     "/closepoll — закрыть опрос и подвести итог (тест)\n"
     "/cancel — отменить кофе на эту неделю (итог не публикуется)\n"
     "/chatid — показать id этого чата\n"
@@ -443,7 +616,40 @@ def _is_authorized(cfg: Config, tg: TelegramClient, chat_id: int,
     return user_id in admins
 
 
+def _record_poll_answer(store, answer: dict, now: datetime) -> None:
+    """Remember one person's current selection in a poll the bot sent.
+
+    Persistent option ids are stored, never the 0-based ones: those shift as soon
+    as somebody adds an answer. An empty selection is a retraction.
+    """
+    poll_id = answer.get("poll_id")
+    if not poll_id:
+        return
+    user = answer.get("user") or {}
+    voter_chat = answer.get("voter_chat") or {}
+    if user.get("id") is not None:
+        voter = str(user["id"])
+    elif voter_chat.get("id") is not None:
+        voter = f"chat:{voter_chat['id']}"   # voting as a channel / anonymous admin
+    else:
+        return
+    store.record_vote(poll_id, voter,
+                      list(answer.get("option_persistent_ids") or []), now)
+
+
 def _handle_update(cfg, tg, store, tz, upd, bot_username: str | None = None) -> None:
+    answer = upd.get("poll_answer")
+    if answer:
+        _record_poll_answer(store, answer, datetime.now(tz))
+        return
+
+    poll = upd.get("poll")
+    if poll:
+        # a voter may have added an option whose text we could not know in advance
+        if poll.get("id"):
+            store.save_poll_options(poll["id"], _option_map(poll))
+        return
+
     msg = upd.get("message")
     if not msg:
         return

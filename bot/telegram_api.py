@@ -66,15 +66,27 @@ class TelegramClient:
     def send_poll(self, question: str, options: list[str],
                   allows_multiple_answers: bool = True,
                   is_anonymous: bool = False,
+                  allow_adding_options: bool = False,
+                  description: str | None = None,
                   chat_id: str | int | None = None) -> dict:
+        """Send a regular poll.
+
+        `allow_adding_options` is the "+ Add answer" row (Bot API 10.x); Telegram
+        rejects it on anonymous polls and quizzes, which is why these polls are
+        non-anonymous anyway — per-voter identity is what poll_answer carries.
+        """
         data = {
             "chat_id": chat_id or self.chat_id,
             "question": question,
-            "options": json.dumps(options, ensure_ascii=False),
+            "options": json.dumps([{"text": o} for o in options], ensure_ascii=False),
             "is_anonymous": json.dumps(is_anonymous),
             "allows_multiple_answers": json.dumps(allows_multiple_answers),
             "type": "regular",
         }
+        if allow_adding_options:
+            data["allow_adding_options"] = json.dumps(True)
+        if description:
+            data["description"] = description
         return self._post("sendPoll", data=data)
 
     def stop_poll(self, message_id: int, chat_id: str | int | None = None) -> dict:
@@ -110,7 +122,12 @@ class TelegramClient:
         })
 
     def get_updates(self, offset: int | None = None, timeout: int = 30) -> list[dict]:
-        params = {"timeout": timeout, "allowed_updates": json.dumps(["message"])}
+        # poll_answer carries who voted for what — the only source of per-voter
+        # identity, and the whole basis of the "place" tally being restricted to
+        # the people who picked the winning day. 'poll' carries options that
+        # voters added after the poll was created, whose text we cannot know.
+        params = {"timeout": timeout,
+                  "allowed_updates": json.dumps(["message", "poll_answer", "poll"])}
         if offset is not None:
             params["offset"] = offset
         try:

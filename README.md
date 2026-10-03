@@ -2,8 +2,8 @@
 
 A Telegram bot for the **Novi Sadski Biciklisti** group. Once a week, at a time you
 choose, it posts a **7-day morning weather forecast for Novi Sad** as a monospace text
-message, then a **poll** asking when to go for coffee. The poll auto-closes after 24 hours
-(results stay visible).
+message, then **two polls**: when to go for coffee, and where. Both are read the same
+evening and the outcome is posted as one message (results stay visible).
 
 It also responds to chat commands (`/weather`, `/table`, `/poll`) so you can
 trigger things on demand. Code lives on GitHub, runs on **Railway** as an always-on service.
@@ -14,70 +14,85 @@ trigger things on demand. Code lives on GitHub, runs on **Railway** as an always
 
 1. **Forecast (table)** — a rich-message `<table>` (Bot API 10.1) with a row per day: weekday,
    the **morning** (09:00–11:00) condition icon, then temperature, precipitation and wind
-   gusts, each a right-aligned number next to a bar of `|` marks:
+   gusts as bare right-aligned numbers:
 
    ```
-          °C        мм       м/с
-    📅    🌡️        💧        💨
-    Пн ⛅  +30 |||||||  0,0        1 |
-    Вт ⛅  +27 ||||     1,0 |      2 ||
-    Ср 🌦️ +28 |||||    2,0 ||     3 |||
-    Чт 🌦️ +24 |        3,0 |||    4 ||||
+    📅     °C     мм    м/с
+           🌡️     💧     💨
+    Пн ⛅  +30    0,0      1
+    Вт ⛅  +27    1,0      2
+    Ср 🌦️ +28    2,0      3
+    Чт 🌦️ +24    3,0      4
    ```
 
-   Each unit label sits over its number and shares its right alignment; the tally column
-   beside it has an empty heading (no `colspan`, so heading and value always line up).
-
-   **Temperature and wind** are compared within the week: one mark for the coldest/calmest
-   morning, five for the warmest/windiest, everything between spread evenly and rounded.
-   Absolute bars fail for both — 30 °C is not "30 units of warm", and one mark per m/s pins
-   every ordinary breeze to the cap.
-
-   **Rain** uses an absolute scale instead: one mark per whole millimetre, nothing below 1 mm.
-   Relative scaling misreports it — a week whose wettest morning is 0,3 mm would be drawn as a
-   downpour purely because that was its maximum.
-
-   Bars are capped at `MAX_TALLY` (5) marks, since a table column stretches to its widest cell;
-   past the cap the number beside the bar carries the detail. When every value in a relative
-   column is equal they are all the minimum, so they all get one mark.
+   Each unit label sits over its number and shares its right alignment. A value the forecast
+   did not provide is shown as `—`, never as a zero.
 
    If `sendRichMessage` ever fails, the bot falls back to a monospace `<pre>` text view
-   (`render_morning_text`, also what `/weather` posts) so the weekly message — and the poll
-   that follows it — still goes out.
+   (`render_morning_text`, also what `/weather` posts) so the weekly message — and the polls
+   that follow it — still goes out.
 
-2. **Poll** — right after the forecast:
-   - Question: *«Когда кафа? Можно выбрать несколько вариантов»* (configurable)
-   - **Non-anonymous** → voters' names are visible
-   - **Multiple answers allowed**
-   - **Re-voting allowed** (default Telegram behaviour for regular polls)
-   - Fixed options: **Вторник, Среда, Четверг, Пятница** (configurable via `POLL_OPTIONS`)
-   - Results stay visible after the poll is closed.
+2. **Two polls** — right after the forecast, in this order. Both are **non-anonymous** (so
+   voters' names are visible — and so the bot can tell who voted for what), allow **multiple
+   answers**, and allow **re-voting**. Results stay visible after closing.
 
-3. **Coffee result** — on the **same day the poll was published** (Monday) at `COFFEE_HOUR`
-   (default 20:00) the bot reads the vote counts, picks the winning day, and posts e.g.
-   *«☕ Кофе во вторник»*. It does **not** wait for the next day.
-   - Reading the result also **closes the poll** at that point (stopPoll returns the counts).
-   - **Ties** are broken toward the **nearest** day.
-   - If **nobody voted**, nothing is posted (the poll is still closed).
-   - Disable with `COFFEE_ENABLED=false` — then the poll instead just auto-closes after
+   | | Question | Options |
+   |---|---|---|
+   | **When** | *«Когда кафа?…»* (`POLL_QUESTION`) | fixed: **Вторник, Среда, Четверг, Пятница** (`POLL_OPTIONS`) |
+   | **Where** | *«Где кафа?…»* (`PLACE_QUESTION`) | **Рибарско острво**, **Футошки Парк**, **Дечје игралиште код Градске плаже «Штранд»** (`PLACE_OPTIONS`) — and voters may **add their own** |
+
+   The "where" poll sets `allow_adding_options`, so anyone can append a place that wasn't on
+   the list. The "when" poll does not — the four days are deliberate.
+
+3. **Result** — on the **same day the polls were published** (Monday) at `COFFEE_HOUR`
+   (default 20:00) the bot closes both polls and posts one message:
+
+   ```
+   ☕ Кофе во вторник
+   📍 Футошки Парк
+
+   Голоса тех, кто выбрал вторник:
+   • Футошки Парк — 4
+   • Рибарско острво — 2
+   ```
+
+   It does **not** wait for the next day.
+   - The **winning day** comes from Telegram's own vote counts. **Ties** go to the **nearest** day.
+   - The **place** is counted **only among the people who voted for the winning day** — whoever
+     picked Wednesday has no say in where the Tuesday ride goes. Ties go to whichever place
+     appears first in the poll.
+   - If nobody in that group voted on a place, the message says *«Место не выбрали»* instead.
+   - If **nobody voted at all**, nothing is posted (both polls are still closed).
+   - Disable with `COFFEE_ENABLED=false` — then the polls just auto-close after
      `POLL_OPEN_HOURS` (24h) with no announcement. Works only while options are day names.
    - Can be cancelled for the week with `/cancel` (see [Chat commands](#chat-commands)).
 
 ---
 
-## ⚠️ Two Telegram limitations you should know
+## How the "who voted for what" part works
 
-Your spec asked for two things the Telegram **Bot API simply cannot do**:
+Telegram's `stopPoll` returns only **counts per option** — no identities. The only source of
+per-voter information is the **`poll_answer` update**, which Telegram sends for non-anonymous
+polls the bot itself created. So the bot:
 
-1. **"Let voters add their own option."** Telegram polls do **not** support user-suggested
-   options — there is no such flag in the app or the API. This bot uses a fixed option list
-   (`POLL_OPTIONS`, default Вторник/Среда/Четверг/Пятница). Alternative: add a free-form
-   `Other (write in comments 👇)` option and let people reply in the thread.
-2. **24-hour auto-close.** The API's built-in auto-close (`open_period` / `close_date`) is
-   capped at **600 seconds**. So a 24h close can't be set at creation time. Instead the bot
-   **remembers the poll** and closes it on a later run once it's older than `POLL_OPEN_HOURS`.
-   The always-on `serve` process checks once a minute, so it both posts weekly *and* reaps due
-   polls. State lives in a small SQLite file (a Railway Volume keeps it across restarts).
+- subscribes to `poll_answer` (and `poll`) updates in `getUpdates`;
+- records each voter's **current** selection in SQLite, keyed by **persistent option id** —
+  the 0-based `option_ids` shift as soon as somebody adds an option, so they are unusable;
+- records option **texts** from the `sendPoll` reply and refreshes them from `poll` updates,
+  since an added option's text can't be known in advance;
+- at `COFFEE_HOUR`, intersects the two sets and renders the result.
+
+**The caveat worth knowing:** `poll_answer` updates only arrive while the process is running.
+Telegram retains undelivered updates for about 24 hours, so a restart or short outage is fine,
+but if the bot is down for a long stretch on poll day, votes cast in that window still count
+toward the **day** (Telegram's own counts are authoritative there) while being invisible to the
+**place** tally. There is no API to read a poll's ballots after the fact.
+
+This also makes the Railway **Volume** load-bearing: ballots live only in that SQLite file.
+
+> Two limits that *used* to shape this design are gone as of Bot API 10.x: polls now support
+> `allow_adding_options`, and `open_period` reaches ~30 days rather than 600 seconds. The bot
+> still closes polls itself, because it needs the counts at a specific hour.
 
 ---
 
@@ -115,7 +130,7 @@ The bot runs as **one always-on process** (`python -m bot serve`) that does two 
 
 - **Listens for commands** in chat (`/weather`, `/table`, `/poll`, …) and replies instantly.
 - **Watches the schedule**: once an hour it checks the local (`TIMEZONE`) time and posts the
-  weekly forecast + poll when `weekday == POST_WEEKDAY` and `hour >= POST_HOUR` (once per ISO
+  weekly forecast + polls when `weekday == POST_WEEKDAY` and `hour >= POST_HOUR` (once per ISO
   week, dedup via the state DB), and closes any poll older than `POLL_OPEN_HOURS`.
 
 The `hour >= POST_HOUR` condition (rather than `== `) means that if the bot was down at the
@@ -154,14 +169,16 @@ vars.
    - `TELEGRAM_BOT_TOKEN`
    - `TELEGRAM_CHAT_ID`
    - `DATA_DIR=/data`
-   - (optional) `POST_WEEKDAY`, `POST_HOUR`, `POLL_QUESTION`, `ADMIN_USER_IDS`, … — see `.env.example`.
+   - (optional) `POST_WEEKDAY`, `POST_HOUR`, `POLL_QUESTION`, `PLACE_OPTIONS`,
+     `ADMIN_USER_IDS`, … — see `.env.example`.
 5. **Add a Volume** (Service → *Settings → Volumes*) mounted at **`/data`**. This keeps the
-   weekly-dedup and open-poll state across restarts so the 24h close survives a redeploy.
+   weekly-dedup, open polls **and the recorded ballots** across restarts. Without it a redeploy
+   on poll day loses who voted for what, and the location result degrades to «место не выбрали».
 
 That's it — the bot stays up, answers commands, and posts on schedule.
 
 > **Test immediately:** send `/weather` or `/table` in any chat the bot is in — the full
-> weekly post (forecast + poll) is only ever made by the schedule.
+> weekly post (forecast + both polls) is only ever made by the schedule.
 
 #### Cron-only alternative
 
@@ -187,7 +204,9 @@ All via environment variables (see [`.env.example`](.env.example)):
 | `POST_HOUR` | `9` | hour of day, 0–23 |
 | `POLL_QUESTION` | *Когда кафа?…* | poll title |
 | `POLL_OPTIONS` | *Вторник, Среда, Четверг, Пятница* | comma-separated answer options |
-| `POLL_OPEN_HOURS` | `24` | hours before the bot closes the poll |
+| `PLACE_QUESTION` | *Где кафа?…* | title of the location poll |
+| `PLACE_OPTIONS` | *Рибарско острво, Футошки Парк, Дечје игралиште…* | comma-separated starting options; voters can add more |
+| `POLL_OPEN_HOURS` | `24` | hours before the bot closes the polls |
 | `COFFEE_ENABLED` | `true` | announce the winning day after the poll closes |
 | `COFFEE_HOUR` | `20` | hour of day to post the «Кофе во …» message |
 | `IMAGE_LANG` | `ru` | forecast language: weekdays, units, labels (`ru`/`en`/`sr`) |
@@ -206,8 +225,8 @@ stays isolated from your production chat:
 |---|---|
 | `/weather` | **Only** the forecast text |
 | `/table` | Native **table** view (real `<table>` via `sendRichMessage`, test) |
-| `/poll` | **Only** an example coffee poll (for testing) |
-| `/closepoll` | Close **this chat's** poll now and announce the winner (test) |
+| `/poll` | **Only** the two polls — day and place (for testing) |
+| `/closepoll` | Close **this chat's** polls now and announce the result (test) |
 | `/cancel` | Cancel this week's coffee — the result isn't published (see below) |
 | `/chatid` | Replies with the chat's id (handy for `TELEGRAM_CHAT_ID`) |
 | `/ping` | Replies `pong` |

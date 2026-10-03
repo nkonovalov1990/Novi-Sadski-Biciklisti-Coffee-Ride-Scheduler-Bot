@@ -1,6 +1,8 @@
 """Localized strings for the image labels and poll options."""
 from __future__ import annotations
 
+import html
+
 # Weekday names indexed by Python's weekday() (0=Mon .. 6=Sun)
 WEEKDAYS = {
     "en": ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"],
@@ -29,6 +31,18 @@ COFFEE = {
 }
 
 
+# Weekday in the accusative, for "кто выбрал <день>" — no preposition, unlike
+# COFFEE["days"], which carries one ("во вторник").
+DAYS_ACC = {
+    "en": ["Monday", "Tuesday", "Wednesday", "Thursday",
+           "Friday", "Saturday", "Sunday"],
+    "ru": ["понедельник", "вторник", "среду", "четверг",
+           "пятницу", "субботу", "воскресенье"],
+    "sr": ["ponedeljak", "utorak", "sredu", "četvrtak",
+           "petak", "subotu", "nedelju"],
+}
+
+
 def name_to_weekday(text: str) -> int | None:
     """Map a poll-option text (full or abbreviated day name, any language) to 0..6."""
     key = text.strip().lower()
@@ -43,6 +57,26 @@ def name_to_weekday(text: str) -> int | None:
 def coffee_text(weekday: int, lang: str) -> str:
     c = COFFEE[lang_or_default(lang)]
     return f"☕ {c['word']} {c['days'][weekday]}"
+
+
+def place_block(winner: str | None, tally: list[tuple[str, int]],
+                weekday: int, lang: str) -> str:
+    """The location part of the weekly announcement.
+
+    Option texts can be written by anyone in the chat (polls allow adding
+    answers), so they are HTML-escaped here — the announcement is sent with
+    parse_mode=HTML and must not let a poll option inject markup.
+    """
+    lang = lang_or_default(lang)
+    L = LABELS[lang]
+    if winner is None:
+        return f"📍 {L['place_none']}"
+    lines = [f"📍 {html.escape(winner)}"]
+    if tally:
+        lines.append("")
+        lines.append(L["place_header"].format(day=DAYS_ACC[lang][weekday]))
+        lines += [f"• {html.escape(text)} — {n}" for text, n in tally]
+    return "\n".join(lines)
 
 # Month names indexed by month number (1..12); index 0 unused
 MONTHS = {
@@ -77,6 +111,9 @@ LABELS = {
         "source": "Source: Open-Meteo",
         "coffee_cancel_none": "There's no active poll to cancel right now.",
         "coffee_cancel_already": "Coffee is already cancelled this week.",
+        "place_question": "Where? You can pick several options",
+        "place_none": "No location picked — let's agree in the chat",
+        "place_header": "Votes from those who picked {day}:",
     },
     "ru": {
         "title": "Погода в {city} на 7 дней",
@@ -94,6 +131,9 @@ LABELS = {
         "source": "Источник: Open-Meteo",
         "coffee_cancel_none": "Сейчас нет активного опроса для отмены.",
         "coffee_cancel_already": "Кофе на этой неделе уже отменён.",
+        "place_question": "Где кафа? Можно выбрать несколько вариантов",
+        "place_none": "Место не выбрали — договоримся в чате",
+        "place_header": "Голоса тех, кто выбрал {day}:",
     },
     "sr": {
         "title": "Vreme u {city} — 7 dana",
@@ -111,6 +151,9 @@ LABELS = {
         "source": "Izvor: Open-Meteo",
         "coffee_cancel_none": "Trenutno nema aktivne ankete za otkazivanje.",
         "coffee_cancel_already": "Kafa je već otkazana ove nedelje.",
+        "place_question": "Gde? Možete izabrati više opcija",
+        "place_none": "Mesto nije izabrano — dogovorićemo se u četu",
+        "place_header": "Glasovi onih koji su izabrali {day}:",
     },
 }
 
