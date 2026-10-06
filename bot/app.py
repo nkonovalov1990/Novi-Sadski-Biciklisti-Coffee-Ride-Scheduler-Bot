@@ -446,8 +446,8 @@ def process_open_polls(cfg: Config, tg: TelegramClient, store: Store, now: datet
 
 
 # A missed evening announcement may still go out the next morning, up to this
-# hour exclusive: 07:59 still publishes, 08:00 does not. With runs on the hour,
-# the last ordinary slot before the boundary is 07:00.
+# hour exclusive: 07:59 still publishes, 08:00 does not. With runs every five
+# minutes, the last ordinary slot before the boundary is 07:55.
 RECOVERY_HOUR = 8
 
 
@@ -835,7 +835,7 @@ def scheduled_pass(cfg: Config, tg: TelegramClient, store: Store, now: datetime,
     """Close due polls, run the reapers, and post once a week on the scheduled day.
 
     Condition for posting: weekday == POST_WEEKDAY and hour >= POST_HOUR. The
-    weekly dedup means it fires once even though several hourly runs may match,
+    weekly dedup means it fires once even though many scheduled runs may match,
     and it can catch up later the same day if a run was missed.
     """
     process_open_polls(cfg, tg, store, now, sync=sync)
@@ -871,7 +871,7 @@ def scheduled_pass(cfg: Config, tg: TelegramClient, store: Store, now: datetime,
 
 
 def run_tick(cfg: Config) -> int:
-    """The production entrypoint — one hourly run, then exit. See bot/tick.py."""
+    """The production entrypoint — one scheduled run, then exit. See bot/tick.py."""
     from .tick import run_tick as _run
     return _run(cfg)
 

@@ -36,7 +36,8 @@ def main(ctx=None):
         build={"builder": "NIXPACKS"},
         deploy={
             "startCommand": "python -m bot tick",
-            "cronSchedule": "0 * * * *",
+            # Railway's floor: scheduled runs must be at least 5 minutes apart
+            "cronSchedule": "*/5 * * * *",
             # a cron run that finished must not be restarted into a loop
             "restartPolicyType": "NEVER",
         },

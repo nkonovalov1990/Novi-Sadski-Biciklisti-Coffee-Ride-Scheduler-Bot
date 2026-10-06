@@ -1,15 +1,16 @@
-"""One hourly run: drain the update queue, apply it, run the schedule, exit.
+"""One scheduled run: drain the update queue, apply it, run the schedule, exit.
 
 This is the production entrypoint. Nothing here waits for the next hour — the
 process ends and Railway's cron starts the next one. That shapes the design:
 
 * Voting needs no process at all. Telegram holds undelivered updates for about
-  24 hours, so an hour between runs is comfortably inside the window; a much
+  24 hours, so minutes between runs are comfortably inside the window; a much
   longer outage is not, and those individual ballots are simply gone.
 * Updates are written to the database *before* the read offset that confirms
   them moves, so a crash costs a redelivery, never an event.
 * Every run has a finite budget. Railway skips a scheduled run while the
   previous one is still going, so a run that overstays starves the schedule.
+  Railway also refuses schedules closer together than five minutes.
 """
 from __future__ import annotations
 

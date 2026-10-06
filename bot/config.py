@@ -74,7 +74,8 @@ class Config:
             admin_user_ids=[
                 int(x) for x in _get("ADMIN_USER_IDS", "").replace(" ", "").split(",") if x
             ],
-            # wall-clock budget for one hourly run; Railway skips a scheduled run
-            # while the previous one is still going, so a run must always end
-            tick_budget_seconds=int(_get("TICK_BUDGET_SECONDS", "240")),
+            # Wall-clock budget for one scheduled run. Railway skips a run while
+            # the previous one is still going, so this must stay comfortably
+            # under the cron interval (5 minutes) or a slow run starves the next.
+            tick_budget_seconds=int(_get("TICK_BUDGET_SECONDS", "120")),
         )

@@ -1,9 +1,9 @@
 """CLI entrypoint:  python -m bot <command>
 
 Commands:
-  tick        ONE hourly run, then exit: drain the queued Telegram updates,
+  tick        ONE scheduled run, then exit: drain the queued Telegram updates,
               apply them (votes, commands), run the schedule, and stop.
-              This is the production mode — Railway cron starts it each hour.
+              This is the production mode — Railway cron starts it every 5 min.
   serve       The same work in a long-lived process that never exits. Kept for
               local diagnostics; production must not depend on it.
   post        Post the forecast + both polls right now to TELEGRAM_CHAT_ID (CLI).

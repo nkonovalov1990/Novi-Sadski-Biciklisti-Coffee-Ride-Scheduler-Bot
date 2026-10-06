@@ -10,7 +10,7 @@ Saturday or Sunday evening, with its own pinned poll and an hourly forecast.
 
 It also responds to chat commands (`/weather`, `/table`, `/poll`) so you can
 trigger things on demand — though not instantly, see [How scheduling works](#how-scheduling-works).
-Code lives on GitHub, runs on **Railway** as an **hourly cron job** — there is no container
+Code lives on GitHub, runs on **Railway** as a **cron job that runs every 5 minutes** — there is no container
 running around the clock.
 
 ---
@@ -69,7 +69,7 @@ running around the clock.
    - The message is **pinned, with a notification to every member**, and stays pinned until the
      **end of the day the coffee actually happens** — pinned on Monday evening, unpinned once
      Tuesday is over — so it is still at the top of the chat on the morning of the ride. The
-     hourly pass does the unpinning.
+     scheduled run does the unpinning.
    - The **winning day** comes from Telegram's own vote counts. **Ties** go to the **nearest** day.
    - The **place** is counted **only among the people who voted for the winning day** — whoever
      picked Wednesday has no say in where the Tuesday ride goes. Ties go to whichever place
@@ -96,8 +96,8 @@ polls the bot itself created. So the bot:
 - at `COFFEE_HOUR`, intersects the two sets and renders the result.
 
 **The caveat worth knowing:** voting in a published poll does **not** need the bot to be
-running — Telegram queues the `poll_answer` updates and the next hourly run collects them.
-Telegram retains undelivered updates for only about 24 hours. An hourly interval is
+running — Telegram queues the `poll_answer` updates and the next scheduled run collects them.
+Telegram retains undelivered updates for only about 24 hours. A 5-minute interval is
 comfortably inside that, but after a long outage (a failing deploy, a lost token) individual
 vote records can be **unrecoverable**: votes cast in the lost window still count toward the
 **day** (Telegram's own counts are authoritative there) while being invisible to the **place**
@@ -143,9 +143,12 @@ oddly, the plain `<pre>` text view (`/weather`) is the safe default.
 
 ## How scheduling works
 
-In production the bot is **not** a running process. Railway starts a container once an hour
-(`python -m bot tick`, cron `0 * * * *`); the run does one bounded pass and exits. In order,
-one run:
+In production the bot is **not** a running process. Railway starts a container every 5 minutes
+(`python -m bot tick`, cron `*/5 * * * *`); the run does one bounded pass and exits. Five
+minutes is Railway's floor, not an arbitrary choice: it requires scheduled runs to be at least
+5 minutes apart in UTC, and that rule applies to every pair of runs, including across the hour
+boundary — so `*/5` is valid but `*/7` is not, because 10:56 → 11:00 is only 4 minutes. Don't
+"optimise" it to every minute. In order, one run:
 
 1. **Takes an exclusive lease**, so two overlapping runs cannot both act.
 2. **Drains the queued Telegram updates** with repeated short `getUpdates` calls — no long
@@ -158,13 +161,13 @@ one run:
    unpins the coffee and antikafa result messages once the day they announce is past, and
    retries any unpin Telegram refused earlier — a dropped unpin would otherwise leave a
    message pinned forever, since nothing else points at it.
-5. **Exits.** It never sleeps waiting for the next hour — that is Railway's job.
+5. **Exits.** It never sleeps waiting for the next run — that is Railway's job.
 
 The `hour >= POST_HOUR` condition (rather than `== `) means that if a run was missed at the
 exact hour, a later one still catches up the same day — the weekly dedup guarantees a single
 post. The evening announcement works the same way, within a limit: a missed coffee result can
 still be published automatically until **08:00 the next morning** (in `TIMEZONE`), and not
-after. With runs on the hour, the last ordinary slot before that boundary is 07:00.
+after. With runs every five minutes, the last ordinary slot before that boundary is **07:55**.
 
 Because the bot keeps its own clock in `TIMEZONE` rather than using the container's local
 clock, the schedule is **DST-safe** — "Monday 09:00 Belgrade" stays correct year-round. Change
@@ -175,19 +178,19 @@ it any time via the `POST_WEEKDAY` / `POST_HOUR` env vars.
 - **Voting needs nothing running.** Votes queue up at Telegram and are collected on the next
   run (see [the caveat above](#how-the-who-voted-for-what-part-works)).
 - **Chat commands are not instant.** `/weather`, `/cancel`, the antikafa commands and the rest
-  are answered on the next *successful* run — normally up to about an hour later, plus
+  are answered on the next *successful* run — normally up to about 5 minutes later, plus
   container start-up. Don't expect an immediate reply.
-- **Telegram keeps undelivered updates for about 24 hours.** Hourly is comfortably inside
-  that, but after a long outage individual vote records may be unrecoverable.
-- **Each run has a finite time budget** (`TICK_BUDGET_SECONDS`, default 240). When it is spent
+- **Telegram keeps undelivered updates for about 24 hours.** A 5-minute interval is comfortably
+  inside that, but after a long outage individual vote records may be unrecoverable.
+- **Each run has a finite time budget** (`TICK_BUDGET_SECONDS`, default 120). When it is spent
   the run saves its progress and exits rather than holding the container. This matters because
   Railway skips a scheduled run if the previous one is still going — an unbounded run would
-  silently starve the schedule.
+  silently starve the schedule, so the budget must stay comfortably under the 5-minute interval.
 
 > **Why not always-on?** A Telegram bot only reacts to anything while some backend asks
 > Telegram for updates — BotFather just registers the bot, it doesn't run your logic. Instead
 > of keeping that backend up 24/7, the bot lets Telegram hold the updates and collects them in
-> one short batch per hour; that is what the ~24-hour retention makes safe. The cost is the
+> one short batch every 5 minutes; that is what the ~24-hour retention makes safe. The cost is the
 > reply delay above. `python -m bot serve` still exists, but only for **local diagnostics**
 > (see [Local development](#local-development)); production must not depend on it.
 
@@ -211,10 +214,10 @@ it any time via the `POST_WEEKDAY` / `POST_HOUR` env vars.
 1. Push this repo to GitHub.
 2. On [Railway](https://railway.app): **New Project → Deploy from GitHub repo**.
 3. Deployment settings live in [`.railway/railway.py`](.railway/railway.py) as
-   **Infrastructure as Code**: start `python -m bot tick`, cron schedule `0 * * * *`, restart
+   **Infrastructure as Code**: start `python -m bot tick`, cron schedule `*/5 * * * *`, restart
    policy `NEVER` (a cron job that exits successfully must not be restarted into a loop),
    builder `NIXPACKS` (so `nixpacks.toml` installs the DejaVu fonts), and the volume at
-   `/data`. The service therefore runs once an hour and exits; it does not stay up between
+   `/data`. The service therefore runs every 5 minutes and exits; it does not stay up between
    runs.
 
    Unlike the old `railway.json`, this file is **not** read on every deploy — you apply it
@@ -247,16 +250,18 @@ it any time via the `POST_WEEKDAY` / `POST_HOUR` env vars.
    variable only tells the bot where to write. Check in the Railway UI that the volume exists
    and is attached to this service at `/data`.
 
-That's it — Railway starts the bot once an hour, it collects votes and commands, posts on
+That's it — Railway starts the bot every 5 minutes, it collects votes and commands, posts on
 schedule and exits.
 
-> **Not verified:** this documentation change was made without access to the live Railway
-> project. Nothing here confirms that the service is currently set to the cron schedule, that
-> a volume is mounted, or that the variables above are set — check each in the Railway UI
-> after deploying.
+> **Checked on 2026-10-06** against the live Railway project: the service runs
+> `python -m bot tick` on cron `*/5 * * * *` with restart policy `NEVER` and builder
+> `NIXPACKS`, a 5 GB volume is mounted at `/data`, `DATA_DIR=/data`, `ADMIN_USER_IDS` is set,
+> and a scheduled run was observed collecting queued updates and exiting cleanly. That was a
+> point-in-time check of one environment — anyone deploying their own copy still has to
+> confirm the same things for theirs.
 
 > **Test:** send `/weather` or `/table` in any chat the bot is in and wait for the next run —
-> the reply arrives on the next successful run, up to about an hour later plus container
+> the reply arrives on the next successful run, up to about 5 minutes later plus container
 > start-up. The full weekly post (forecast + both polls) is only ever made by the schedule.
 
 ---
@@ -280,7 +285,7 @@ The day is decided by the command, not by a vote — it is always the **nearest*
 Sunday, today included.
 
 `/antikafa_itog` closes both polls, unpins the first, and posts the result — which is itself
-**pinned, with a notification to everyone**, and unpinned by the hourly pass once the antikafa
+**pinned, with a notification to everyone**, and unpinned by the scheduled run once the antikafa
 evening's day has passed:
 
 ```
@@ -301,7 +306,7 @@ running the command again finishes the job instead of losing the outcome with th
 
 **Lifetime.** An antikafa set is exempt from the 24-hour reaper that closes the weekly polls —
 it waits for `/antikafa_itog` however long that takes. It is not exempt forever: once its
-evening is in the past, the hourly pass closes and unpins it silently, with no announcement.
+evening is in the past, the scheduled run closes and unpins it silently, with no announcement.
 `/cancel` is the coffee cancel and deliberately leaves the antikafa alone. It unpins
 everything it closes, including a result message it has already published — cancelling is
 silent, so leaving «Кофе во вторник» pinned all Tuesday would be worse than saying nothing.
@@ -333,7 +338,7 @@ All via environment variables (see [`.env.example`](.env.example)):
 | `COFFEE_HOUR` | `20` | hour of day to post the «Кофе во …» message |
 | `IMAGE_LANG` | `ru` | forecast language: weekdays, units, labels (`ru`/`en`/`sr`) |
 | `DATA_DIR` | `./data` | where the SQLite state file lives (use `/data` on Railway, **with a Volume mounted there**) |
-| `TICK_BUDGET_SECONDS` | `240` | wall-clock budget for one hourly run; when spent, the run saves its progress and exits rather than holding the container |
+| `TICK_BUDGET_SECONDS` | `120` | wall-clock budget for one run; when spent, the run saves its progress and exits rather than holding the container. Keep it well under the 5-minute interval — Railway skips a scheduled run while the previous one is still going |
 | `ADMIN_USER_IDS` | *(empty)* | user IDs allowed to run commands; empty = group admins (dynamic) |
 
 ---
@@ -341,7 +346,7 @@ All via environment variables (see [`.env.example`](.env.example)):
 ## Chat commands
 
 Send these in any chat the bot is a member of (in groups make it admin, or use `/cmd@YourBot`).
-They are answered on the **next successful hourly run** — normally up to about an hour later,
+They are answered on the **next successful run** — normally up to about 5 minutes later,
 plus container start-up — not instantly. Posts land in **the chat the command came from**, so a
 test group stays isolated from your production chat:
 
@@ -384,7 +389,7 @@ long hyphenated name can't autocomplete — `/cancel` is the menu entry.
 ## CLI commands
 
 ```bash
-python -m bot tick        # one bounded hourly run: updates + schedule, then exit (Railway cron uses this)
+python -m bot tick        # one bounded run: updates + schedule, then exit (Railway cron uses this)
 python -m bot serve       # local diagnostics only — not required, and not used, in production
 python -m bot post        # force a post into TELEGRAM_CHAT_ID now
 python -m bot close-due   # close any polls past POLL_OPEN_HOURS now
@@ -403,7 +408,7 @@ python tests/run_all.py
 No pytest and no network. Every test builds a temporary SQLite file and a fake
 Telegram client, so nothing reaches a real chat and no real database is touched.
 Two suites: `tests/test_flow.py` covers the weekly coffee pair, the antikafa set,
-pinning and the renderers; `tests/test_tick.py` covers the hourly architecture —
+pinning and the renderers; `tests/test_tick.py` covers the scheduled-run architecture —
 the update queue and its offset, leases, the 08:00 recovery window, recovering a
 result from stored counts, cancelling a whole week, command authorisation and
 migrating an old database.
@@ -426,5 +431,5 @@ python -m bot serve                     # run the bot, then send /weather in you
 ```
 
 Run `serve` locally and the bot will answer your commands in Telegram while your laptop is on —
-good for a quick test before deploying. It is a diagnostic aid only: production runs the hourly
+good for a quick test before deploying. It is a diagnostic aid only: production runs the scheduled
 `tick` on Railway, and nothing there depends on `serve`.
