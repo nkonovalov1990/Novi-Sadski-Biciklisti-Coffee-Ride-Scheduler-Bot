@@ -53,8 +53,8 @@ with tempfile.TemporaryDirectory() as d:
     polls = [p for k, _c, p in tg.sent if k == "poll"]
     check("антикафа: прогноз → опрос → опрос",
           kinds == ["rich", "poll", "poll"], str(kinds))
-    check("антикафа: вопрос про день",
-          polls[0]["q"] == "Антикафа в субботу", polls[0]["q"])
+    check("антикафа: вопрос про день со знаком вопроса",
+          polls[0]["q"] == "Антикафа в субботу?", polls[0]["q"])
     check("антикафа: единственный вариант «Да» + добавление ответов",
           polls[0]["opts"] == ["Да"] and polls[0]["adding"] is True, str(polls[0]))
     check("антикафа: вопрос и места",

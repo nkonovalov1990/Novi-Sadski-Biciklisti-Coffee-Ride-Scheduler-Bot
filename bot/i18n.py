@@ -87,9 +87,11 @@ def coffee_place_header(weekday: int, lang: str) -> str:
 # ---- antikafa: an ad-hoc Saturday/Sunday evening, run by command ----
 
 def antikafa_question(weekday: int, lang: str) -> str:
-    """«Антикафа в субботу» — the day is fixed by the command, not voted on."""
-    c = COFFEE[lang_or_default(lang)]
-    return f"{LABELS[lang_or_default(lang)]['antikafa']} {c['days'][weekday]}"
+    """«Антикафа в субботу?» — the day is fixed by the command, not voted on, so
+    the only question is whether people are coming. The result message drops the
+    question mark: by then it is an answer, not a question."""
+    lang = lang_or_default(lang)
+    return f"{LABELS[lang]['antikafa']} {COFFEE[lang]['days'][weekday]}?"
 
 
 def antikafa_text(weekday: int, lang: str) -> str:
