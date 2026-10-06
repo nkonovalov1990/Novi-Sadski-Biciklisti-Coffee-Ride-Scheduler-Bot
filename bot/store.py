@@ -560,12 +560,25 @@ class Store:
                             (poll_id,)).fetchone()
         return bool(row and row[0])
 
+    # ---- small persistent integers ----
+    def get_cursor(self, name: str) -> int | None:
+        with closing(self._conn()) as c:
+            row = c.execute("SELECT value FROM cursors WHERE name = ?",
+                            (name,)).fetchone()
+        return int(row[0]) if row else None
+
+    def set_cursor(self, name: str, value: int) -> None:
+        with closing(self._conn()) as c:
+            c.execute(
+                "INSERT INTO cursors (name, value) VALUES (?, ?) "
+                "ON CONFLICT(name) DO UPDATE SET value = excluded.value",
+                (name, value),
+            )
+            c.commit()
+
     # ---- the getUpdates queue ----
     def update_cursor(self) -> int | None:
-        with closing(self._conn()) as c:
-            row = c.execute("SELECT value FROM cursors WHERE name = 'updates'"
-                            ).fetchone()
-        return int(row[0]) if row else None
+        return self.get_cursor("updates")
 
     def record_updates(self, updates: list[tuple[int, str, str]],
                        now: datetime) -> int:

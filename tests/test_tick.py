@@ -531,5 +531,51 @@ with tempfile.TemporaryDirectory() as d:
           len(rows2) == 1 and s2.update_cursor() is None
           and s2.polls_needing_close() == [], str(rows2))
 
+# ====================== меню команд регистрируется ==========================
+class MenuTG(FakeTG):
+    def __init__(self, fail=False):
+        super().__init__()
+        self.menus = []
+        self.fail = fail
+
+    def set_my_commands(self, commands):
+        if self.fail:
+            raise TelegramError("network down")
+        self.menus.append(list(commands))
+        return {}
+
+
+with tempfile.TemporaryDirectory() as d:
+    store, tg = Store(d), MenuTG()
+    tick_mod.sync_command_menu(tg, store)
+    first = len(tg.menus)
+    tick_mod.sync_command_menu(tg, store)       # ничего не изменилось
+    names = [c[0] for c in (tg.menus[0] if tg.menus else [])]
+    check("меню регистрируется один раз", first == 1 and len(tg.menus) == 1,
+          str(len(tg.menus)))
+    check("в меню есть команды антикафы",
+          {"antikafa_subota", "antikafa_nedelja", "antikafa_itog"} <= set(names),
+          str(names))
+
+with tempfile.TemporaryDirectory() as d:
+    store, tg = Store(d), MenuTG(fail=True)
+    tick_mod.sync_command_menu(tg, store)
+    tg.fail = False
+    tick_mod.sync_command_menu(tg, store)
+    check("сбой setMyCommands повторяется на следующем запуске",
+          len(tg.menus) == 1, str(len(tg.menus)))
+
+with tempfile.TemporaryDirectory() as d:
+    store, tg = Store(d), MenuTG()
+    tick_mod.sync_command_menu(tg, store)
+    saved = app._COMMANDS
+    try:
+        app._COMMANDS = saved + [("newcmd", "added later")]
+        tick_mod.sync_command_menu(tg, store)
+    finally:
+        app._COMMANDS = saved
+    check("изменение списка команд перерегистрирует меню", len(tg.menus) == 2,
+          str(len(tg.menus)))
+
 if __name__ == "__main__":
     sys.exit(0 if report("tick") else 1)

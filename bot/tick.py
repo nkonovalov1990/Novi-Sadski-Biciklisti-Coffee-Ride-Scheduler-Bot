@@ -20,6 +20,7 @@ import os
 import socket
 import time
 import uuid
+import zlib
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
@@ -36,6 +37,27 @@ BATCH = 100
 MAX_BATCHES = 50          # 5000 updates in one run is already pathological
 RESERVE_SECONDS = 15      # never start another round trip with less than this
 KEEP_UPDATES = timedelta(days=3)
+
+
+def sync_command_menu(tg: TelegramClient, store: Store) -> None:
+    """Register the /-menu with Telegram, but only when it has actually changed.
+
+    `serve` used to do this at start-up; a scheduled run has no start-up, and
+    calling setMyCommands on every run would be thousands of pointless requests
+    a month. The fingerprint of the list is kept in the database instead, so the
+    call happens once after a deploy that changed the commands.
+    """
+    fingerprint = zlib.crc32(
+        json.dumps(app._COMMANDS, ensure_ascii=False).encode("utf-8"))
+    if store.get_cursor("commands") == fingerprint:
+        return
+    try:
+        tg.set_my_commands(app._COMMANDS)
+    except Exception as e:
+        log.warning("setMyCommands failed, will retry next run: %s", e)
+        return
+    store.set_cursor("commands", fingerprint)
+    log.info("Command menu registered (%d commands)", len(app._COMMANDS))
 
 
 def _owner() -> str:
@@ -165,6 +187,7 @@ def run_tick(cfg: Config) -> int:
 
     try:
         bot_username = app.resolve_bot_username(tg)
+        sync_command_menu(tg, store)
 
         def sync() -> None:
             """Collect what arrived while the polls were being closed.
