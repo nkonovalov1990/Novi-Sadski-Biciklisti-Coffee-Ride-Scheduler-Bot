@@ -210,10 +210,27 @@ it any time via the `POST_WEEKDAY` / `POST_HOUR` env vars.
 ### 3. Deploy on Railway
 1. Push this repo to GitHub.
 2. On [Railway](https://railway.app): **New Project → Deploy from GitHub repo**.
-3. Railway reads `railway.json` (start `python -m bot tick`, cron schedule `0 * * * *`, restart
-   policy `NEVER` — a cron job that exits successfully must not be restarted into a loop) and
-   `nixpacks.toml` (installs DejaVu fonts). The service therefore runs once an hour and
-   exits; it does not stay up between runs.
+3. Deployment settings live in [`.railway/railway.py`](.railway/railway.py) as
+   **Infrastructure as Code**: start `python -m bot tick`, cron schedule `0 * * * *`, restart
+   policy `NEVER` (a cron job that exits successfully must not be restarted into a loop),
+   builder `NIXPACKS` (so `nixpacks.toml` installs the DejaVu fonts), and the volume at
+   `/data`. The service therefore runs once an hour and exits; it does not stay up between
+   runs.
+
+   Unlike the old `railway.json`, this file is **not** read on every deploy — you apply it
+   deliberately:
+
+   ```bash
+   pip install railway-sdk        # only needed to run the two commands below
+   railway config plan            # safe: shows the diff, changes nothing
+   railway config apply
+   ```
+
+   Read the plan before applying. Keys are passed to Railway verbatim, so they use the
+   graph's own camelCase spelling: a snake_case name is silently written as a *new* field
+   while the real one is blanked, which the plan reports as a destructive change.
+
+   (`railway.json` was removed — Config as Code stops working on 2026-12-01.)
 4. **Variables** — set at least:
    - `TELEGRAM_BOT_TOKEN`
    - `TELEGRAM_CHAT_ID`
