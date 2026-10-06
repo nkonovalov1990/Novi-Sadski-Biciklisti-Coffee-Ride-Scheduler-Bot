@@ -60,8 +60,8 @@ def coffee_text(weekday: int, lang: str) -> str:
 
 
 def place_block(winner: str | None, tally: list[tuple[str, int]],
-                weekday: int, lang: str) -> str:
-    """The location part of the weekly announcement.
+                header: str, lang: str) -> str:
+    """The location part of an announcement, under a caller-supplied header.
 
     Option texts can be written by anyone in the chat (polls allow adding
     answers), so they are HTML-escaped here — the announcement is sent with
@@ -74,9 +74,40 @@ def place_block(winner: str | None, tally: list[tuple[str, int]],
     lines = [f"📍 {html.escape(winner)}"]
     if tally:
         lines.append("")
-        lines.append(L["place_header"].format(day=DAYS_ACC[lang][weekday]))
+        lines.append(header)
         lines += [f"• {html.escape(text)} — {n}" for text, n in tally]
     return "\n".join(lines)
+
+
+def coffee_place_header(weekday: int, lang: str) -> str:
+    lang = lang_or_default(lang)
+    return LABELS[lang]["place_header"].format(day=DAYS_ACC[lang][weekday])
+
+
+# ---- antikafa: an ad-hoc Saturday/Sunday evening, run by command ----
+
+def antikafa_question(weekday: int, lang: str) -> str:
+    """«Антикафа в субботу» — the day is fixed by the command, not voted on."""
+    c = COFFEE[lang_or_default(lang)]
+    return f"{LABELS[lang_or_default(lang)]['antikafa']} {c['days'][weekday]}"
+
+
+def antikafa_text(weekday: int, lang: str) -> str:
+    lang = lang_or_default(lang)
+    c = COFFEE[lang]
+    return f"🍷 {LABELS[lang]['antikafa']} {c['days'][weekday]}"
+
+
+def antikafa_place_header(lang: str) -> str:
+    return LABELS[lang_or_default(lang)]["anti_place_header"]
+
+
+def evening_title(weekday: int, first_hour: int, last_hour: int, lang: str) -> str:
+    """«Погода в субботу с 18:00 до 23:00»."""
+    lang = lang_or_default(lang)
+    return LABELS[lang]["evening_note"].format(
+        day=COFFEE[lang]["days"][weekday],
+        start=f"{first_hour}:00", end=f"{last_hour}:00")
 
 # Month names indexed by month number (1..12); index 0 unused
 MONTHS = {
@@ -114,6 +145,12 @@ LABELS = {
         "place_question": "Where? You can pick several options",
         "place_none": "No location picked — let's agree in the chat",
         "place_header": "Votes from those who picked {day}:",
+        "antikafa": "Antikafa",
+        "anti_place_question": "Where is the antikafa?",
+        "anti_place_header": "Votes from those who said «Да»:",
+        "anti_none": "Nobody is in — no antikafa this time.",
+        "anti_no_poll": "There's no open antikafa poll in this chat.",
+        "evening_note": "Weather {day} from {start} to {end}",
     },
     "ru": {
         "title": "Погода в {city} на 7 дней",
@@ -134,6 +171,12 @@ LABELS = {
         "place_question": "Где кафа? Можно выбрать несколько вариантов",
         "place_none": "Место не выбрали — договоримся в чате",
         "place_header": "Голоса тех, кто выбрал {day}:",
+        "antikafa": "Антикафа",
+        "anti_place_question": "Где антикафа?",
+        "anti_place_header": "Голоса тех, кто ответил «Да»:",
+        "anti_none": "Никто не собрался — антикафы не будет.",
+        "anti_no_poll": "В этом чате нет открытого опроса про антикафу.",
+        "evening_note": "Погода {day} с {start} до {end}",
     },
     "sr": {
         "title": "Vreme u {city} — 7 dana",
@@ -154,6 +197,12 @@ LABELS = {
         "place_question": "Gde? Možete izabrati više opcija",
         "place_none": "Mesto nije izabrano — dogovorićemo se u četu",
         "place_header": "Glasovi onih koji su izabrali {day}:",
+        "antikafa": "Antikafa",
+        "anti_place_question": "Gde je antikafa?",
+        "anti_place_header": "Glasovi onih koji su rekli «Да»:",
+        "anti_none": "Niko se nije prijavio — nema antikafe.",
+        "anti_no_poll": "U ovom četu nema otvorene ankete o antikafi.",
+        "evening_note": "Vreme {day} od {start} do {end}",
     },
 }
 

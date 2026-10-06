@@ -4,15 +4,16 @@ from __future__ import annotations
 
 import logging
 import time
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time as clock, timedelta
 from zoneinfo import ZoneInfo
 
 from . import i18n
 from .config import Config
 from .store import Store
 from .telegram_api import TelegramClient, TelegramError
-from .text_render import render_morning_rich_html, render_morning_text
-from .weather import fetch_forecast
+from .text_render import (render_hours_rich_html, render_hours_text,
+                          render_morning_rich_html, render_morning_text)
+from .weather import EVENING_HOURS, fetch_day_hours, fetch_forecast
 
 log = logging.getLogger("bot")
 
@@ -27,7 +28,21 @@ DEFAULT_PLACE_OPTIONS = [
     "Рибарско острво",
     "Футошки Парк",
     "Дечје игралиште код Градске плаже «Штранд»",
+    "Официрска плажа",
+    "Шодрош",
 ]
+
+
+# The antikafa: an ad-hoc Saturday or Sunday evening, started by command rather
+# than by the schedule. Both polls let people add their own answer.
+SATURDAY, SUNDAY = 5, 6
+DEFAULT_ANTIKAFA_OPTIONS = ["Да"]
+DEFAULT_ANTIKAFA_PLACES = ["Официрска плажа", "Шодрош"]
+
+
+def _next_weekday(today: date, weekday: int) -> date:
+    """The nearest such weekday today or later — never one already past."""
+    return today + timedelta(days=(weekday - today.weekday()) % 7)
 
 
 def _option_map(poll: dict) -> list[tuple[str, str]]:
@@ -40,7 +55,8 @@ def _option_map(poll: dict) -> list[tuple[str, str]]:
 def _send_tracked_poll(tg: TelegramClient, store: Store, now: datetime, target,
                        *, question: str, options: list[str], kind: str, role: str,
                        allow_adding_options: bool = False,
-                       parent_message_id: int | None = None) -> tuple[int, int]:
+                       parent_message_id: int | None = None,
+                       target_date: date | None = None) -> tuple[int, int]:
     """Send a poll and record everything the announcement will later need: the
     message, Telegram's own poll id, and what each option id means."""
     msg = tg.send_poll(question, options, chat_id=target,
@@ -49,7 +65,8 @@ def _send_tracked_poll(tg: TelegramClient, store: Store, now: datetime, target,
     message_id = msg["message_id"]
     poll = msg.get("poll") or {}
     poll_id = poll.get("id")
-    store.add_poll(chat_id, message_id, now, kind, poll_id, role, parent_message_id)
+    store.add_poll(chat_id, message_id, now, kind, poll_id, role,
+                   parent_message_id, target_date)
     if poll_id:
         store.save_poll_options(poll_id, _option_map(poll))
     else:
@@ -90,6 +107,7 @@ def do_post(cfg: Config, tg: TelegramClient, store: Store, now: datetime,
             question=cfg.poll_question,
             options=cfg.poll_options or DEFAULT_POLL_OPTIONS,
             kind="scheduled", role="day")
+        _pin(tg, target, day_msg)   # stays up until the poll closes
         if week_key:
             store.set_post_day_poll(week_key, day_chat, day_msg)
             store.set_post_stage(week_key, "day")
@@ -160,6 +178,9 @@ def post_poll_only(cfg: Config, tg: TelegramClient, store: Store, now: datetime,
         question=cfg.poll_question,
         options=cfg.poll_options or DEFAULT_POLL_OPTIONS,
         kind="test", role="day")
+    # pinned like the real thing, so the test exercises the same path — which
+    # also means running /poll in the production group notifies everyone
+    _pin(tg, target, day_msg)
     _send_tracked_poll(tg, store, now, target,
                        question=cfg.place_question,
                        options=cfg.place_options or DEFAULT_PLACE_OPTIONS,
@@ -190,11 +211,22 @@ def pick_winner_weekday(options: list[dict], base: date) -> int | None:
     return winners[0][2]
 
 
-def _stop_poll(tg: TelegramClient, p) -> tuple[str, dict | None]:
+def _counts(poll: dict) -> list[tuple[str, str, int]]:
+    """(persistent_id, text, voter_count) out of a Poll object."""
+    return [(o["persistent_id"], o.get("text", ""), int(o.get("voter_count") or 0))
+            for o in (poll.get("options") or []) if o.get("persistent_id")]
+
+
+def _stop_poll(tg: TelegramClient, store: Store, p,
+               now: datetime) -> tuple[str, dict | None]:
     """Close one poll. 'ok' with the closed poll, 'gone' when Telegram refuses for
-    good (already closed, message deleted), 'retry' for anything transient."""
+    good (already closed, message deleted), 'retry' for anything transient.
+
+    A successful reply is written to the database before this returns, so a crash
+    between closing the poll and saving its result does not lose the counts.
+    """
     try:
-        return "ok", tg.stop_poll(p.message_id, chat_id=p.chat_id)
+        res = tg.stop_poll(p.message_id, chat_id=p.chat_id)
     except TelegramError as e:
         if e.is_permanent:
             log.error("Poll %s in chat %s cannot be closed (%s)",
@@ -207,6 +239,27 @@ def _stop_poll(tg: TelegramClient, p) -> tuple[str, dict | None]:
         log.warning("Closing poll %s in chat %s failed, will retry: %s",
                     p.message_id, p.chat_id, e)
         return "retry", None
+    if p.poll_id:
+        store.save_poll_counts(p.poll_id, _counts(res), True, now)
+    store.clear_needs_close(p.chat_id, p.message_id)
+    return "ok", res
+
+
+def _recover_counts(store: Store, p) -> dict | None:
+    """Rebuild a closed poll's result from what we already stored.
+
+    Telegram sends a final 'poll' update when a poll closes. If the stopPoll
+    reply was lost and the retry only says "already closed", those stored counts
+    are the whole result — without them it would be thrown away.
+    """
+    if not p.poll_id or not store.poll_is_closed(p.poll_id):
+        return None
+    counts = store.poll_counts(p.poll_id)
+    if not counts:
+        return None
+    log.info("Recovered the result of poll %s in chat %s from stored counts",
+             p.message_id, p.chat_id)
+    return {"options": [{"text": text, "voter_count": n} for _pid, text, n in counts]}
 
 
 def _forget(store: Store, *polls) -> None:
@@ -217,28 +270,29 @@ def _forget(store: Store, *polls) -> None:
             store.drop_poll_data(p.poll_id)
 
 
-def _place_result(cfg: Config, store: Store, day_poll, place_poll,
-                  winner: int | None) -> str | None:
-    """The location part of the announcement, counting only the ballots of people
-    who voted for the winning day.
+def _cohort(store: Store, day_poll, wanted: set[str]) -> set[str]:
+    """Everyone whose ballot in the first poll includes one of `wanted`."""
+    return {voter for voter, picks in store.votes_for(day_poll.poll_id).items()
+            if wanted & set(picks)}
 
-    The winning day comes from Telegram's own counts; the cohort and the place
-    tally come from poll_answer updates this bot recorded. If the bot was down
-    while somebody voted, that vote still counts toward the day but is invisible
-    here — a poll's ballots cannot be read back after the fact.
+
+def _place_block(cfg: Config, store: Store, day_poll, place_poll,
+                 wanted: set[str], header: str) -> str | None:
+    """The location part of an announcement, counting only the ballots of the
+    people whose first-poll answer is in `wanted`.
+
+    The cohort and the tally come from poll_answer updates this bot recorded. If
+    the bot was down while somebody voted, that vote is invisible here — a poll's
+    ballots cannot be read back after the fact.
     """
-    if winner is None or place_poll is None:
+    if place_poll is None:
         return None
     if not day_poll.poll_id or not place_poll.poll_id:
         log.warning("Missing poll ids for the pair in chat %s — no ballots to "
                     "cross-reference", day_poll.chat_id)
-        return i18n.place_block(None, [], winner, cfg.image_lang)
+        return i18n.place_block(None, [], header, cfg.image_lang)
 
-    wanted = {pid for pid, text in store.poll_options(day_poll.poll_id)
-              if i18n.name_to_weekday(text) == winner}
-    cohort = {voter for voter, picks in store.votes_for(day_poll.poll_id).items()
-              if wanted & set(picks)}
-
+    cohort = _cohort(store, day_poll, wanted)
     counts: dict[str, int] = {}
     for voter, picks in store.votes_for(place_poll.poll_id).items():
         if voter not in cohort:
@@ -251,14 +305,29 @@ def _place_result(cfg: Config, store: Store, day_poll, place_poll,
     tally = [(text, counts[pid]) for pid, text
              in store.poll_options(place_poll.poll_id) if counts.get(pid)]
     tally.sort(key=lambda t: -t[1])
-    log.info("Place tally for weekday=%d in chat %s: cohort=%d, %s",
-             winner, day_poll.chat_id, len(cohort), tally)
+    log.info("Place tally in chat %s: cohort=%d, %s",
+             day_poll.chat_id, len(cohort), tally)
     return i18n.place_block(tally[0][0] if tally else None, tally,
-                            winner, cfg.image_lang)
+                            header, cfg.image_lang)
+
+
+def _place_result(cfg: Config, store: Store, day_poll, place_poll,
+                  winner: int | None) -> str | None:
+    """The coffee flavour: the cohort is whoever voted for the winning weekday,
+    which Telegram's own counts decided."""
+    if winner is None or place_poll is None:
+        return None
+    if not day_poll.poll_id:
+        return i18n.place_block(None, [], "", cfg.image_lang)
+    wanted = {pid for pid, text in store.poll_options(day_poll.poll_id)
+              if i18n.name_to_weekday(text) == winner}
+    return _place_block(cfg, store, day_poll, place_poll, wanted,
+                        i18n.coffee_place_header(winner, cfg.image_lang))
 
 
 def process_open_polls(cfg: Config, tg: TelegramClient, store: Store, now: datetime,
-                       force: bool = False, only_chat: int | None = None) -> None:
+                       force: bool = False, only_chat: int | None = None,
+                       sync=None) -> None:
     """Close due polls, capture their result, and announce the coffee winner.
 
     Closing and capturing the result are a single database write, and sending the
@@ -284,11 +353,21 @@ def process_open_polls(cfg: Config, tg: TelegramClient, store: Store, now: datet
 
     def due(p) -> tuple[bool, bool]:
         """(act on it now, may it announce)"""
-        announce_window = (cfg.coffee_enabled and now.date() == p.created_at.date()
-                           and now.hour >= cfg.coffee_hour)
+        in_window = cfg.coffee_enabled and _announce_window(cfg, p.created_at, now)
         expired = now - p.created_at >= timedelta(hours=cfg.poll_open_hours)
-        return (force or announce_window or expired,
-                bool(force or announce_window))
+        return (force or in_window or expired, bool(force or in_window))
+
+    # the votes still queued at Telegram belong in the tally, so they are
+    # collected once, after the polls are shut and before anything is counted
+    synced = [False]
+
+    def sync_once() -> None:
+        if sync is not None and not synced[0]:
+            synced[0] = True
+            try:
+                sync()
+            except Exception:
+                log.exception("Could not collect the last updates before tallying")
 
     day_polls = [p for p in polls if p.role == "day"]
     # one announcer per chat: the newest scheduled day poll, or — only when
@@ -312,25 +391,35 @@ def process_open_polls(cfg: Config, tg: TelegramClient, store: Store, now: datet
         if place is not None:
             handled.add((place.chat_id, place.message_id))
             if not place.closed:
-                status, _ = _stop_poll(tg, place)
+                status, _ = _stop_poll(tg, store, place, now)
                 if status == "retry":
                     continue  # nothing closed yet — try the pair again next pass
                 store.close_poll_silently(place.chat_id, place.message_id)
 
-        status, poll = _stop_poll(tg, p)
+        status, poll = _stop_poll(tg, store, p, now)
         if status == "retry":
             continue
+        _unpin(tg, store, p.chat_id, p.message_id)   # the result takes over
         if status == "gone":
-            log.error("Votes for poll %s in chat %s are unrecoverable",
-                      p.message_id, p.chat_id)
-            store.save_poll_result(p.chat_id, p.message_id, None, announce=False)
-            _forget(store, p, place)
-            continue
+            poll = _recover_counts(store, p)
+            if poll is None:
+                log.error("Votes for poll %s in chat %s are unrecoverable",
+                          p.message_id, p.chat_id)
+                store.save_poll_result(p.chat_id, p.message_id, None, announce=False)
+                _forget(store, p, place)
+                continue
+
+        sync_once()   # voting is over; pick up whatever arrived while it closed
 
         announce = (cfg.coffee_enabled and may_announce
                     and candidates.get(p.chat_id) == p.message_id)
         winner = (pick_winner_weekday(poll.get("options", []), p.created_at.date())
                   if announce else None)
+        if winner is not None and _next_weekday(p.created_at.date(), winner) < now.date():
+            # recovered too late: the day it would announce is already behind us
+            log.warning("Poll %s in chat %s won a day that has passed; not "
+                        "announcing", p.message_id, p.chat_id)
+            winner, announce = None, False
         place_text = _place_result(cfg, store, p, place, winner)
         store.save_poll_result(p.chat_id, p.message_id, winner, announce, place_text)
         log.info("Closed poll msg_id=%s in chat %s (kind=%s, winner=%s)",
@@ -345,7 +434,7 @@ def process_open_polls(cfg: Config, tg: TelegramClient, store: Store, now: datet
         should, _ = due(p)
         if not should:
             continue
-        status, _ = _stop_poll(tg, p)
+        status, _ = _stop_poll(tg, store, p, now)
         if status == "retry":
             continue
         store.close_poll_silently(p.chat_id, p.message_id)
@@ -356,8 +445,24 @@ def process_open_polls(cfg: Config, tg: TelegramClient, store: Store, now: datet
     _flush_announcements(cfg, tg, store, now, only_chat)
 
 
-# An announcement older than this is stale — the week it belonged to has moved on.
-ANNOUNCE_MAX_AGE = timedelta(hours=36)
+# A missed evening announcement may still go out the next morning, up to this
+# hour exclusive: 07:59 still publishes, 08:00 does not. With runs on the hour,
+# the last ordinary slot before the boundary is 07:00.
+RECOVERY_HOUR = 8
+
+
+def _announce_deadline(created_at: datetime, tz) -> datetime:
+    """08:00 on the day after the poll was published, in the bot's timezone."""
+    day = created_at.astimezone(tz).date() + timedelta(days=1)
+    return datetime.combine(day, clock(RECOVERY_HOUR), tzinfo=tz)
+
+
+def _announce_window(cfg: Config, created_at: datetime, now: datetime) -> bool:
+    """From COFFEE_HOUR on the day the poll went up, until the cut-off."""
+    tz = now.tzinfo
+    start = datetime.combine(created_at.astimezone(tz).date(),
+                             clock(cfg.coffee_hour), tzinfo=tz)
+    return start <= now < _announce_deadline(created_at, tz)
 
 
 def _flush_announcements(cfg: Config, tg: TelegramClient, store: Store,
@@ -367,9 +472,15 @@ def _flush_announcements(cfg: Config, tg: TelegramClient, store: Store,
     for chat_id, message_id, winner, place_text, created_at in store.pending_announcements():
         if only_chat is not None and chat_id != only_chat:
             continue
-        if now - created_at > ANNOUNCE_MAX_AGE:
-            log.warning("Dropping stale announcement for chat %s (poll from %s)",
-                        chat_id, created_at.date())
+        if now >= _announce_deadline(created_at, now.tzinfo):
+            log.warning("Past the %02d:00 cut-off — dropping the announcement for "
+                        "chat %s (poll from %s)", RECOVERY_HOUR, chat_id,
+                        created_at.date())
+            store.mark_announced(chat_id, message_id)
+            continue
+        if _next_weekday(created_at.date(), winner) < now.date():
+            log.warning("The day announced for chat %s has passed — dropping it",
+                        chat_id)
             store.mark_announced(chat_id, message_id)
             continue
         text = i18n.coffee_text(winner, cfg.image_lang)
@@ -378,7 +489,7 @@ def _flush_announcements(cfg: Config, tg: TelegramClient, store: Store,
             # with the attempt that failed
             text = f"{text}\n{place_text}"
         try:
-            tg.send_message(text, chat_id=chat_id)
+            sent = tg.send_message(text, chat_id=chat_id)
         except TelegramError as e:
             if e.is_permanent:
                 log.error("Announcement to chat %s refused (%s); dropping",
@@ -391,78 +502,378 @@ def _flush_announcements(cfg: Config, tg: TelegramClient, store: Store,
             log.warning("Announcement to chat %s still pending: %s", chat_id, e)
             continue
         store.mark_announced(chat_id, message_id)
+        # the result stays pinned through the day it is about
+        _pin_result(tg, store, chat_id, message_id, sent,
+                    _next_weekday(created_at.date(), winner))
         log.info("Announced coffee winner weekday=%d -> chat %s", winner, chat_id)
+
+
+def _drop_pins(tg: TelegramClient, store: Store, chat_id: int,
+               message_id: int) -> None:
+    """Unpin a poll and, if its result was already announced and pinned, that
+    too — cancelling silently must not leave «Кофе во вторник» at the top of the
+    chat all Tuesday."""
+    _unpin(tg, store, chat_id, message_id)
+    result_id = store.result_pin(chat_id, message_id)
+    if result_id is not None:
+        _unpin(tg, store, chat_id, result_id)
+        store.clear_result_pin(chat_id, message_id)
 
 
 def cancel_coffee(cfg: Config, tg: TelegramClient, store: Store, now: datetime,
                   chat_id: int) -> None:
-    """Cancel this week's coffee: suppress the not-yet-published result (by closing the
-    poll) and post a cancellation notice. If already published, the notice overrides it."""
-    lang = cfg.image_lang
-    latest = store.latest_poll(chat_id)
-    if latest is None or latest[1].strftime("%G-W%V") != now.strftime("%G-W%V"):
-        tg.send_message(i18n.LABELS[i18n.lang_or_default(lang)]["coffee_cancel_none"],
-                        chat_id=chat_id)
-        return
-    message_id, _created_at, closed, cancelled = latest
-    if cancelled:
-        tg.send_message(i18n.LABELS[i18n.lang_or_default(lang)]["coffee_cancel_already"],
-                        chat_id=chat_id)
-        return
-    if not closed:  # poll still open -> close it so the 20:00 result is suppressed
-        try:
-            tg.stop_poll(message_id, chat_id=chat_id)
-        except Exception as e:
-            log.warning("Could not close poll %s in chat %s on cancel: %s",
-                        message_id, chat_id, e)
-    store.mark_poll_cancelled(chat_id, message_id)
-    # sweep every other still-open poll in this chat — the week's place poll and
-    # any stray manual one — so nothing here can announce a winner later
-    for other in store.open_polls():
-        if other.chat_id != chat_id or other.message_id == message_id:
-            continue
-        try:
-            tg.stop_poll(other.message_id, chat_id=other.chat_id)
-        except Exception as e:
-            log.warning("Could not close extra poll %s in chat %s on cancel: %s",
-                        other.message_id, other.chat_id, e)
-        store.mark_poll_cancelled(other.chat_id, other.message_id)
-        _forget(store, other)
-    # no public notice — cancellation is silent by request
-    log.info("Coffee cancelled for chat %s (poll msg_id=%s)", chat_id, message_id)
+    """Cancel this week's coffee in one chat, silently.
 
-
-def scheduled_pass(cfg: Config, tg: TelegramClient, store: Store, now: datetime) -> None:
-    """Close due polls, and post once/week on the scheduled day at/after the hour.
-
-    Condition: weekday == POST_WEEKDAY and hour >= POST_HOUR. The once-per-week
-    dedup means it fires only once even though several hourly checks may match
-    (and it can catch up later that day if the bot was down at the exact hour).
+    Every coffee poll of the current ISO week is taken — open or closed, test or
+    scheduled, day or place — because a newer test poll must not hide an older
+    one whose result is still sitting in the announcement queue. The suppression
+    is written to the database first, before any network call, so a failure
+    halfway through cannot let a cancelled result escape.
     """
-    process_open_polls(cfg, tg, store, now)
+    lang = i18n.lang_or_default(cfg.image_lang)
+    week_key = now.strftime("%G-W%V")
+    polls = store.coffee_polls_of_week(chat_id, week_key)
+    if not polls:
+        tg.send_message(i18n.LABELS[lang]["coffee_cancel_none"], chat_id=chat_id)
+        return
+    if all(p.cancelled for p in polls):
+        tg.send_message(i18n.LABELS[lang]["coffee_cancel_already"], chat_id=chat_id)
+        return
+
+    for p in polls:                      # suppress first, then act on Telegram
+        store.mark_poll_cancelled(p.chat_id, p.message_id)
+
+    for p in polls:
+        if not p.closed and _stop_poll(tg, store, p, now)[0] == "retry":
+            # Telegram still owes us the close; until it happens people can keep
+            # voting, so the task outlives this run and this process
+            store.mark_needs_close(p.chat_id, p.message_id)
+        _drop_pins(tg, store, p.chat_id, p.message_id)
+        _forget(store, p)
+    # no public notice — cancellation is silent by request
+    log.info("Coffee cancelled for chat %s: %d poll(s) of %s",
+             chat_id, len(polls), week_key)
+
+
+def reap_closes(cfg: Config, tg: TelegramClient, store: Store,
+                now: datetime) -> None:
+    """Retry the closes Telegram refused earlier. A cancelled poll that is still
+    open collects votes nobody will ever count."""
+    for p in store.polls_needing_close():
+        if _stop_poll(tg, store, p, now)[0] != "retry":
+            store.clear_needs_close(p.chat_id, p.message_id)
+            log.info("Closed poll %s in chat %s on retry", p.message_id, p.chat_id)
+
+
+def _pin(tg: TelegramClient, chat_id, message_id: int) -> bool:
+    """Pin loudly — everyone is notified, which is the point of pinning here.
+
+    Best effort: needs the 'pin messages' admin right, and failing to pin must
+    never cost the message itself.
+    """
+    try:
+        tg.pin_chat_message(message_id, chat_id=chat_id)
+        return True
+    except Exception as e:
+        log.warning("Could not pin %s in chat %s — the bot needs the 'pin "
+                    "messages' admin right: %s", message_id, chat_id, e)
+        return False
+
+
+def _unpin(tg: TelegramClient, store: Store, chat_id, message_id: int) -> None:
+    """Unpin, and queue a retry if Telegram might yet say yes.
+
+    A dropped unpin is not a small loss: nothing else in the schema points at
+    that message afterwards, so it would stay pinned in the chat forever. A 400
+    (never pinned, message gone) is as final as success.
+    """
+    try:
+        tg.unpin_chat_message(message_id, chat_id=chat_id)
+    except TelegramError as e:
+        if not e.is_permanent:
+            log.warning("Could not unpin %s in chat %s, queued for retry: %s",
+                        message_id, chat_id, e)
+            store.queue_unpin(int(chat_id), message_id)
+            return
+        log.debug("Unpin of %s in chat %s refused: %s", message_id, chat_id, e)
+    except Exception as e:
+        log.warning("Could not unpin %s in chat %s, queued for retry: %s",
+                    message_id, chat_id, e)
+        store.queue_unpin(int(chat_id), message_id)
+        return
+    store.clear_unpin(int(chat_id), message_id)
+
+
+def reap_unpins(cfg: Config, tg: TelegramClient, store: Store,
+                now: datetime) -> None:
+    """Retry the unpins that failed earlier."""
+    for chat_id, message_id in store.pending_unpins():
+        _unpin(tg, store, chat_id, message_id)
+
+
+def _retire_antikafa(cfg: Config, tg: TelegramClient, store: Store,
+                     day_polls: list, now: datetime) -> None:
+    """Close and unpin antikafa sets without announcing anything — used when a
+    new set supersedes an unfinished one, and when an evening has simply passed."""
+    for day_poll in day_polls:
+        place = store.child_place_poll(day_poll.chat_id, day_poll.message_id,
+                                       role="anti_place")
+        for p in (place, day_poll):
+            if p is None or p.closed:
+                continue
+            if _stop_poll(tg, store, p, now)[0] == "retry":
+                # closed here but still open in Telegram: people can keep voting
+                # on a poll nothing will tally. Unpinned below, so it is at least
+                # out of the way, and the replacement set is the live one.
+                log.error("Retired poll %s in chat %s could not be closed in "
+                          "Telegram; it is now orphaned", p.message_id, p.chat_id)
+            store.close_poll_silently(p.chat_id, p.message_id)
+        _unpin(tg, store, day_poll.chat_id, day_poll.message_id)
+        _forget(store, day_poll, place)
+        log.info("Retired antikafa set msg_id=%s in chat %s (evening %s)",
+                 day_poll.message_id, day_poll.chat_id, day_poll.target_date)
+
+
+def _pin_result(tg: TelegramClient, store: Store, chat_id: int, poll_message_id: int,
+                sent: dict | None, until: date) -> None:
+    """Pin an announcement through the day it is about.
+
+    Written to the database *before* the pin is attempted: a row with nothing
+    pinned costs one harmless unpin later, whereas a pin with no row would stay
+    up forever — and a redeploy can land between the two calls.
+    """
+    result_id = (sent or {}).get("message_id")
+    if not result_id:
+        return
+    store.set_result_pin(chat_id, poll_message_id, result_id, until)
+    _pin(tg, chat_id, result_id)
+
+
+def reap_result_pins(cfg: Config, tg: TelegramClient, store: Store,
+                     now: datetime) -> None:
+    """Unpin announcements whose day is over — a result pinned for Tuesday comes
+    down once Tuesday has ended, not before."""
+    for chat_id, result_id, poll_id in store.expired_result_pins(now.date()):
+        _unpin(tg, store, chat_id, result_id)
+        store.clear_result_pin(chat_id, poll_id)
+        log.info("Unpinned the result message %s in chat %s", result_id, chat_id)
+
+
+def reap_antikafa(cfg: Config, tg: TelegramClient, store: Store,
+                  now: datetime) -> None:
+    """Close sets whose evening is past. They live until the result command, but
+    not past the day itself — otherwise a forgotten poll stays pinned for weeks."""
+    expired = store.expired_antikafa(now.date())
+    if expired:
+        _retire_antikafa(cfg, tg, store, expired, now)
+
+
+def _antikafa_yes_ids(cfg: Config, store: Store, day_poll) -> set[str]:
+    """Persistent ids of the «Да» option — the one the bot itself created.
+
+    Everything after it was added by a voter, and adding your own answer is not
+    the same as saying you are in.
+    """
+    options = store.poll_options(day_poll.poll_id) if day_poll.poll_id else []
+    if not options:
+        return set()
+    # by position, not by text: the bot's own options come first, and matching on
+    # the word «Да» would let somebody add an option spelled the same way
+    created = len(cfg.antikafa_options or DEFAULT_ANTIKAFA_OPTIONS)
+    return {pid for pid, _text in options[:created]}
+
+
+def post_antikafa(cfg: Config, tg: TelegramClient, store: Store, now: datetime,
+                  weekday: int, chat_id: int | str | None = None) -> None:
+    """Post an antikafa set: the «Антикафа в субботу» poll (pinned, loudly), the
+    location poll, then that evening's hourly forecast.
+
+    The forecast is best effort — the polls are the point of the command, and
+    re-running it to recover a failed table would duplicate them.
+    """
+    target = chat_id or cfg.chat_id
+    chat_key = int(target)
+    lang = i18n.lang_or_default(cfg.image_lang)
+    day = _next_weekday(now.date(), weekday)
+
+    # a new set supersedes anything still open in this chat
+    _retire_antikafa(cfg, tg, store, store.open_antikafa_days(chat_key), now)
+
+    try:
+        _send_evening_forecast(cfg, tg, day, weekday, target, now)
+    except Exception:
+        # still best effort, but now it fails before anything has been posted
+        log.exception("Evening forecast for %s failed; posting the polls anyway", day)
+
+    _chat, day_msg = _send_tracked_poll(
+        tg, store, now, target,
+        question=i18n.antikafa_question(weekday, lang),
+        options=cfg.antikafa_options or DEFAULT_ANTIKAFA_OPTIONS,
+        kind="antikafa", role="anti_day",
+        allow_adding_options=True, target_date=day)
+    _pin(tg, target, day_msg)
+
+    _send_tracked_poll(
+        tg, store, now, target,
+        question=cfg.antikafa_place_question or i18n.LABELS[lang]["anti_place_question"],
+        options=cfg.antikafa_place_options or DEFAULT_ANTIKAFA_PLACES,
+        kind="antikafa", role="anti_place",
+        allow_adding_options=True, parent_message_id=day_msg, target_date=day)
+
+
+def _send_evening_forecast(cfg: Config, tg: TelegramClient, day: date,
+                           weekday: int, target, now: datetime) -> None:
+    hours = fetch_day_hours(cfg.latitude, cfg.longitude, cfg.timezone,
+                            day, now.date())
+    if not hours:
+        log.warning("Open-Meteo returned no hours for %s — no evening table", day)
+        return
+    title = i18n.evening_title(weekday, EVENING_HOURS.start, EVENING_HOURS.stop - 1,
+                               cfg.image_lang)
+    try:
+        tg.send_rich_message(html=render_hours_rich_html(hours, title, cfg.image_lang),
+                             chat_id=target)
+        log.info("Sent evening table for %s (%d hours) -> chat %s",
+                 day, len(hours), target)
+    except Exception as e:
+        log.warning("sendRichMessage failed (%s) — falling back to the text view", e)
+        tg.send_message(render_hours_text(hours, title, cfg.image_lang), chat_id=target)
+
+
+def antikafa_result(cfg: Config, tg: TelegramClient, store: Store, now: datetime,
+                    chat_id: int, sync=None) -> None:
+    """Close this chat's antikafa set and post the outcome.
+
+    The result is written to the database before it is sent, so a send that fails
+    can be finished by running the command again rather than vanishing with the
+    ballots. If several sets are open, the nearest evening is the one meant.
+    """
+    lang = i18n.lang_or_default(cfg.image_lang)
+    sets = store.open_antikafa_days(chat_id)
+    if not sets:
+        pending = store.unannounced_antikafa(chat_id)
+        if pending is None:
+            tg.send_message(i18n.LABELS[lang]["anti_no_poll"], chat_id=chat_id)
+            return
+        message_id, text, until, poll_id = pending   # a previous send never landed
+        if until < now.date():
+            # that evening has been and gone; announcing it now would only
+            # confuse the chat, and pinning it would be undone within the hour
+            store.mark_announced(chat_id, message_id)
+            if poll_id:
+                store.drop_poll_data(poll_id)
+            stale_place = store.child_place_poll(chat_id, message_id,
+                                                 role="anti_place")
+            _forget(store, stale_place)
+            tg.send_message(i18n.LABELS[lang]["anti_no_poll"], chat_id=chat_id)
+            log.info("Dropped a stale antikafa result (%s) in chat %s",
+                     until, chat_id)
+            return
+        sent = tg.send_message(text, chat_id=chat_id)
+        store.mark_announced(chat_id, message_id)
+        _pin_result(tg, store, chat_id, message_id, sent, until)
+        log.info("Re-sent a pending antikafa result in chat %s", chat_id)
+        return
+
+    day_poll = sets[0]
+    place = store.child_place_poll(chat_id, day_poll.message_id, role="anti_place")
+    weekday = (day_poll.target_date or now.date()).weekday()
+
+    # close the location poll first: its ballots are already local, so a failure
+    # there costs nothing, while closing the main poll is the irreversible step
+    if place is not None and not place.closed:
+        status, _ = _stop_poll(tg, store, place, now)
+        if status == "retry":
+            raise RuntimeError("could not close the antikafa location poll")
+        store.close_poll_silently(place.chat_id, place.message_id)
+
+    status, _poll = _stop_poll(tg, store, day_poll, now)
+    if status == "retry":
+        raise RuntimeError("could not close the antikafa poll")
+
+    if sync is not None:
+        # voting is over; collect the ballots still queued at Telegram before
+        # anything is counted
+        try:
+            sync()
+        except Exception:
+            log.exception("Could not collect the last updates before tallying")
+    # a 'gone' poll is fine here: unlike the coffee flow this result is counted
+    # from the bot's own ballots, not from Telegram's returned totals
+
+    yes_ids = _antikafa_yes_ids(cfg, store, day_poll)
+    going = _cohort(store, day_poll, yes_ids) if day_poll.poll_id else set()
+    if going:
+        text = i18n.antikafa_text(weekday, lang)
+        block = _place_block(cfg, store, day_poll, place, yes_ids,
+                             i18n.antikafa_place_header(lang))
+        if block:
+            text = f"{text}\n{block}"
+    else:
+        text = i18n.LABELS[lang]["anti_none"]
+
+    # persist before sending, then send, then mark it done
+    evening = day_poll.target_date or now.date()
+    store.save_poll_result(chat_id, day_poll.message_id, weekday,
+                           announce=True, place_text=text)
+    _unpin(tg, store, day_poll.chat_id, day_poll.message_id)
+    sent = tg.send_message(text, chat_id=chat_id)
+    store.mark_announced(chat_id, day_poll.message_id)
+    _pin_result(tg, store, chat_id, day_poll.message_id, sent, evening)
+    _forget(store, day_poll, place)
+    log.info("Antikafa result for %s in chat %s: %d going",
+             day_poll.target_date, chat_id, len(going))
+
+
+# How long one worker owns the weekly post. It must outlast a normal run, since
+# an expired lease is the only evidence available that the owner has died.
+POST_LEASE_SECONDS = 900
+
+
+def scheduled_pass(cfg: Config, tg: TelegramClient, store: Store, now: datetime,
+                   owner: str = "local", sync=None) -> None:
+    """Close due polls, run the reapers, and post once a week on the scheduled day.
+
+    Condition for posting: weekday == POST_WEEKDAY and hour >= POST_HOUR. The
+    weekly dedup means it fires once even though several hourly runs may match,
+    and it can catch up later the same day if a run was missed.
+    """
+    process_open_polls(cfg, tg, store, now, sync=sync)
+    reap_antikafa(cfg, tg, store, now)
+    reap_result_pins(cfg, tg, store, now)
+    reap_unpins(cfg, tg, store, now)
+    reap_closes(cfg, tg, store, now)
 
     if now.weekday() == cfg.post_weekday and now.hour >= cfg.post_hour:
         week_key = now.strftime("%G-W%V")
-        stage = store.post_stage(week_key)
-        if stage == "done":
+        if store.post_stage(week_key) == "done":
             return
-        if stage is None:
-            if not store.claim_post(week_key, now):
-                log.info("Week %s claimed by another worker — standing down", week_key)
-                return
-            stage = "claimed"
-        else:
-            log.info("Resuming an interrupted post for %s at stage %r", week_key, stage)
-        log.info("Scheduled slot hit — posting for %s", week_key)
-        do_post(cfg, tg, store, now, week_key=week_key, stage=stage)
+        # A half-finished stage is not proof that the worker died — it may still
+        # be sending. Only an expired lease is, so ownership is taken explicitly.
+        lease = f"post:{week_key}"
+        if not store.acquire_lease(lease, owner, now, POST_LEASE_SECONDS):
+            holder = store.lease_holder(lease)
+            log.info("Week %s is owned by %s until %s — standing down", week_key,
+                     holder[0] if holder else "?", holder[1] if holder else "?")
+            return
+        try:
+            stage = store.post_stage(week_key)
+            if stage is None:
+                store.claim_post(week_key, now)
+                stage = "claimed"
+            else:
+                log.info("Resuming an interrupted post for %s at stage %r",
+                         week_key, stage)
+            log.info("Scheduled slot hit — posting for %s", week_key)
+            do_post(cfg, tg, store, now, week_key=week_key, stage=stage)
+        finally:
+            store.release_lease(lease, owner)
 
 
-def run_tick(cfg: Config) -> None:
-    """One-shot entrypoint for a cron deployment: run a single scheduled pass."""
-    tz = ZoneInfo(cfg.timezone)
-    tg = TelegramClient(cfg.bot_token, cfg.chat_id)
-    store = Store(cfg.data_dir)
-    scheduled_pass(cfg, tg, store, datetime.now(tz))
+def run_tick(cfg: Config) -> int:
+    """The production entrypoint — one hourly run, then exit. See bot/tick.py."""
+    from .tick import run_tick as _run
+    return _run(cfg)
 
 
 def run_post_now(cfg: Config) -> None:
@@ -489,6 +900,9 @@ _COMMANDS = [
     ("table", "Rich-message table view (Bot API 10.1, test)"),
     ("poll", "Example polls — day + place, no forecast"),
     ("closepoll", "Close the open poll now and announce the winner (test)"),
+    ("antikafa_subota", "Antikafa on the nearest Saturday: polls + evening forecast"),
+    ("antikafa_nedelja", "Antikafa on the nearest Sunday: polls + evening forecast"),
+    ("antikafa_itog", "Close the antikafa polls and post the result"),
     ("cancel", "Cancel this week's coffee — the result won't be published"),
     ("chatid", "Show this chat's id"),
     ("ping", "Check the bot is alive"),
@@ -500,6 +914,7 @@ _COMMANDS = [
 _KNOWN_COMMANDS = {
     "weather", "text", "table", "md", "poll", "testpoll",
     "closepoll", "cancel", "cancel-publication-of-voting-results", "cancelcoffee",
+    "antikafa_subota", "antikafa_nedelja", "antikafa_itog",
     "chatid", "ping", "help", "start",
 }
 
@@ -510,6 +925,9 @@ _HELP = (
     "/poll — только опросы: день и место (тестовые)\n"
     "/closepoll — закрыть опрос и подвести итог (тест)\n"
     "/cancel — отменить кофе на эту неделю (итог не публикуется)\n"
+    "/antikafa_subota — антикафа в ближайшую субботу: опросы + прогноз на вечер\n"
+    "/antikafa_nedelja — антикафа в ближайшее воскресенье\n"
+    "/antikafa_itog — закрыть опросы антикафы и подвести итог\n"
     "/chatid — показать id этого чата\n"
     "/ping — проверка связи"
 )
@@ -530,13 +948,7 @@ def run_serve(cfg: Config) -> None:
     except Exception as e:
         log.warning("setMyCommands failed: %s", e)
 
-    try:
-        bot_username = tg.get_me().get("username")
-        log.info("Bot username: @%s", bot_username)
-    except Exception as e:
-        bot_username = None
-        log.warning("getMe failed (%s) — commands addressed to other bots in the "
-                    "same chat cannot be told apart and will still run", e)
+    bot_username = resolve_bot_username(tg)
 
     if cfg.admin_user_ids:
         log.info("Command access restricted to user ids: %s", cfg.admin_user_ids)
@@ -601,19 +1013,40 @@ def _is_authorized(cfg: Config, tg: TelegramClient, chat_id: int,
     cached = _admin_cache.get(chat_id)
     now = time.monotonic()
     if cached and now - cached[0] < _ADMIN_CACHE_TTL:
-        admins = cached[1]
-    else:
-        try:
-            members = tg.get_chat_administrators(chat_id)
-            admins = {m["user"]["id"] for m in members if "user" in m}
-            _admin_cache[chat_id] = (now, admins)
-        except Exception as e:
-            log.warning("getChatAdministrators failed for chat %s: %s", chat_id, e)
-            if cached:  # fall back to a stale list rather than locking everyone out
-                admins = cached[1]
-            else:
-                return False  # fail closed
+        return user_id in cached[1]
+    try:
+        members = tg.get_chat_administrators(chat_id)
+    except Exception as e:
+        # An expired list is not evidence of anything: somebody removed as admin
+        # a month ago would still pass. Refuse instead, and drop the stale entry.
+        log.warning("getChatAdministrators failed for chat %s — refusing the "
+                    "command rather than trusting an expired list: %s", chat_id, e)
+        _admin_cache.pop(chat_id, None)
+        return False
+    admins = {m["user"]["id"] for m in members if "user" in m}
+    _admin_cache[chat_id] = (now, admins)
     return user_id in admins
+
+
+def resolve_bot_username(tg: TelegramClient, attempts: int = 3,
+                         delay: float = 2.0) -> str | None:
+    """The bot's own @name, retried a few times.
+
+    Without it a command addressed to another bot cannot be told apart, so the
+    caller must skip those rather than run them. One failed call at start-up
+    used to poison the whole process; here every run tries again.
+    """
+    for i in range(1, attempts + 1):
+        try:
+            name = tg.get_me().get("username")
+            log.info("Bot username: @%s", name)
+            return name
+        except Exception as e:
+            log.warning("getMe failed (%d/%d): %s", i, attempts, e)
+            if i < attempts:
+                time.sleep(delay)
+    log.error("Own username unknown — commands addressed with @ will be ignored")
+    return None
 
 
 def _record_poll_answer(store, answer: dict, now: datetime) -> None:
@@ -637,7 +1070,11 @@ def _record_poll_answer(store, answer: dict, now: datetime) -> None:
                       list(answer.get("option_persistent_ids") or []), now)
 
 
-def _handle_update(cfg, tg, store, tz, upd, bot_username: str | None = None) -> None:
+def _handle_update(cfg, tg, store, tz, upd, bot_username: str | None = None,
+                   sync=None) -> None:
+    """Apply one update. `sync` collects the ballots still queued at Telegram and
+    is handed to the commands that close and count a poll, so a command cannot
+    tally on a staler picture than the schedule would."""
     answer = upd.get("poll_answer")
     if answer:
         _record_poll_answer(store, answer, datetime.now(tz))
@@ -645,9 +1082,11 @@ def _handle_update(cfg, tg, store, tz, upd, bot_username: str | None = None) -> 
 
     poll = upd.get("poll")
     if poll:
-        # a voter may have added an option whose text we could not know in advance
+        # Option texts (a voter may have added one), and the counts, which are
+        # what makes a lost stopPoll reply recoverable.
         if poll.get("id"):
-            store.save_poll_options(poll["id"], _option_map(poll))
+            store.save_poll_counts(poll["id"], _counts(poll),
+                                   bool(poll.get("is_closed")), datetime.now(tz))
         return
 
     msg = upd.get("message")
@@ -664,9 +1103,15 @@ def _handle_update(cfg, tg, store, tz, upd, bot_username: str | None = None) -> 
     # running anything — a command meant for another bot is none of our business.
     cmd, _, addressee = text.split()[0].lstrip("/").partition("@")
     cmd = cmd.lower()
-    if addressee and bot_username and addressee.lower() != bot_username.lower():
-        log.debug("Ignoring /%s addressed to @%s", cmd, addressee)
-        return
+    if addressee:
+        if bot_username is None:
+            # cannot tell «mine» from «someone else's»; leave it entirely alone,
+            # including the deletion below
+            log.warning("Ignoring /%s@%s — own username unknown", cmd, addressee)
+            return
+        if addressee.lower() != bot_username.lower():
+            log.debug("Ignoring /%s addressed to @%s", cmd, addressee)
+            return
     if cmd not in _KNOWN_COMMANDS:
         return
 
@@ -695,8 +1140,14 @@ def _handle_update(cfg, tg, store, tz, upd, bot_username: str | None = None) -> 
             post_poll_only(cfg, tg, store, datetime.now(tz), chat_id=chat_id)
         elif cmd == "closepoll":
             process_open_polls(cfg, tg, store, datetime.now(tz),
-                               force=True, only_chat=chat_id)
+                               force=True, only_chat=chat_id, sync=sync)
             tg.send_message("✅ Опрос закрыт, итог подведён.", chat_id=chat_id)
+        elif cmd == "antikafa_subota":
+            post_antikafa(cfg, tg, store, datetime.now(tz), SATURDAY, chat_id=chat_id)
+        elif cmd == "antikafa_nedelja":
+            post_antikafa(cfg, tg, store, datetime.now(tz), SUNDAY, chat_id=chat_id)
+        elif cmd == "antikafa_itog":
+            antikafa_result(cfg, tg, store, datetime.now(tz), chat_id, sync=sync)
         elif cmd in ("cancel", "cancel-publication-of-voting-results", "cancelcoffee"):
             cancel_coffee(cfg, tg, store, datetime.now(tz), chat_id)
         elif cmd == "ping":

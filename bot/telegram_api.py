@@ -115,6 +115,22 @@ class TelegramClient:
             data["parse_mode"] = parse_mode
         return self._post("sendMessage", data=data)
 
+    def pin_chat_message(self, message_id: int, chat_id: str | int | None = None,
+                         disable_notification: bool = False) -> dict:
+        """Needs the 'can_pin_messages' admin right in groups. By default every
+        member is notified, which for the antikafa poll is the point."""
+        data = {"chat_id": chat_id or self.chat_id, "message_id": message_id}
+        if disable_notification:
+            data["disable_notification"] = json.dumps(True)
+        return self._post("pinChatMessage", data=data)
+
+    def unpin_chat_message(self, message_id: int,
+                           chat_id: str | int | None = None) -> dict:
+        return self._post("unpinChatMessage", data={
+            "chat_id": chat_id or self.chat_id,
+            "message_id": message_id,
+        })
+
     def delete_message(self, message_id: int, chat_id: str | int | None = None) -> dict:
         return self._post("deleteMessage", data={
             "chat_id": chat_id or self.chat_id,

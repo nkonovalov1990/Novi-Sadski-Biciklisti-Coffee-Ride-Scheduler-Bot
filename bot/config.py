@@ -26,12 +26,16 @@ class Config:
     poll_options: list[str]
     place_question: str
     place_options: list[str]
+    antikafa_options: list[str]
+    antikafa_place_question: str
+    antikafa_place_options: list[str]
     poll_open_hours: int
     coffee_enabled: bool
     coffee_hour: int
     image_lang: str
     data_dir: str
     admin_user_ids: list[int]
+    tick_budget_seconds: int
 
     @classmethod
     def from_env(cls) -> "Config":
@@ -54,6 +58,14 @@ class Config:
                 "Где кафа? Можно выбрать несколько вариантов",
             ),
             place_options=[o.strip() for o in _get("PLACE_OPTIONS", "").split(",") if o.strip()],
+            # the antikafa "are we on?" poll: one option, plus whatever people add
+            antikafa_options=[
+                o.strip() for o in _get("ANTIKAFA_OPTIONS", "").split(",") if o.strip()
+            ],
+            antikafa_place_question=_get("ANTIKAFA_PLACE_QUESTION", ""),
+            antikafa_place_options=[
+                o.strip() for o in _get("ANTIKAFA_PLACE_OPTIONS", "").split(",") if o.strip()
+            ],
             poll_open_hours=int(_get("POLL_OPEN_HOURS", "24")),
             coffee_enabled=_get("COFFEE_ENABLED", "true").lower() in ("1", "true", "yes"),
             coffee_hour=int(_get("COFFEE_HOUR", "20")),
@@ -62,4 +74,7 @@ class Config:
             admin_user_ids=[
                 int(x) for x in _get("ADMIN_USER_IDS", "").replace(" ", "").split(",") if x
             ],
+            # wall-clock budget for one hourly run; Railway skips a scheduled run
+            # while the previous one is still going, so a run must always end
+            tick_budget_seconds=int(_get("TICK_BUDGET_SECONDS", "240")),
         )

@@ -1,12 +1,11 @@
 """CLI entrypoint:  python -m bot <command>
 
 Commands:
-  serve       Run the bot as an always-on service: respond to chat commands
-              (/weather, /table, /poll, …) AND do the weekly post, the
-              same-day winner announcement at COFFEE_HOUR, and poll closing.
-              This is the recommended Railway deployment.
-  tick        One-shot scheduled pass (post if due + announce/close due polls).
-              For a Railway *cron* deployment instead of `serve`.
+  tick        ONE hourly run, then exit: drain the queued Telegram updates,
+              apply them (votes, commands), run the schedule, and stop.
+              This is the production mode — Railway cron starts it each hour.
+  serve       The same work in a long-lived process that never exits. Kept for
+              local diagnostics; production must not depend on it.
   post        Post the forecast + both polls right now to TELEGRAM_CHAT_ID (CLI).
   close-due   Close polls past their window now (without posting).
   preview     Preview without Telegram: --text / --table print to stdout, no
@@ -56,7 +55,7 @@ def main(argv: list[str]) -> int:
     if cmd in ("serve", "listen"):
         run_serve(cfg)
     elif cmd == "tick":
-        run_tick(cfg)
+        return run_tick(cfg) or 0
     elif cmd == "post":
         run_post_now(cfg)
     elif cmd == "close-due":

@@ -1,4 +1,7 @@
-"""Fetch a 7-day forecast from Open-Meteo and aggregate it into dayparts."""
+"""Fetch forecasts from Open-Meteo.
+
+Two shapes: a 7-day forecast folded into dayparts (the weekly coffee post),
+and the raw hours of one day's window (the antikafa post)."""
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -52,9 +55,25 @@ class DayForecast:
     dayparts: list[DaypartForecast]
 
 
-def fetch_forecast(latitude: float, longitude: float, timezone: str,
-                   days: int = 7) -> list[DayForecast]:
-    """Fetch hourly data and fold it into per-day, per-daypart forecasts."""
+@dataclass
+class HourForecast:
+    """One clock hour, unaggregated — a row of the antikafa evening table."""
+    hour: int                   # 0..23, local time
+    temp: int | None            # °C, None when the forecast had no value
+    icon: str                   # icon category, "unknown" when no code arrived
+    precip_mm: float | None
+    gust_ms: int | None
+
+
+# The antikafa window: 18:00 through 23:00 inclusive.
+EVENING_HOURS = range(18, 24)
+
+# Open-Meteo refuses a longer horizon than this.
+MAX_FORECAST_DAYS = 16
+
+
+def _request_hourly(latitude: float, longitude: float, timezone: str,
+                    days: int) -> dict:
     import requests
 
     params = {
@@ -67,7 +86,47 @@ def fetch_forecast(latitude: float, longitude: float, timezone: str,
     }
     resp = requests.get(OPEN_METEO_URL, params=params, timeout=30)
     resp.raise_for_status()
-    return _aggregate(resp.json()["hourly"])
+    return resp.json()["hourly"]
+
+
+def fetch_forecast(latitude: float, longitude: float, timezone: str,
+                   days: int = 7) -> list[DayForecast]:
+    """Fetch hourly data and fold it into per-day, per-daypart forecasts."""
+    return _aggregate(_request_hourly(latitude, longitude, timezone, days))
+
+
+def fetch_day_hours(latitude: float, longitude: float, timezone: str,
+                    day: date, today: date,
+                    hours: range = EVENING_HOURS) -> list[HourForecast]:
+    """The raw hours of one day's window, newest API data, no aggregation.
+
+    `today` is the bot's own idea of the current date (its TIMEZONE clock), used
+    only to work out how far ahead to ask for.
+    """
+    span = max(1, min((day - today).days + 1, MAX_FORECAST_DAYS))
+    return _hours(_request_hourly(latitude, longitude, timezone, span), day, hours)
+
+
+def _hours(hourly: dict, day: date, hours: range) -> list[HourForecast]:
+    times = [datetime.fromisoformat(t) for t in hourly["time"]]
+    temps = hourly["temperature_2m"]
+    precs = hourly["precipitation"]
+    codes = hourly["weather_code"]
+    gusts = hourly["wind_gusts_10m"]
+
+    out: list[HourForecast] = []
+    for i, ts in enumerate(times):
+        if ts.date() != day or ts.hour not in hours:
+            continue
+        out.append(HourForecast(
+            hour=ts.hour,
+            # as in _aggregate: a missing value stays missing, never a zero
+            temp=None if temps[i] is None else round(temps[i]),
+            icon="unknown" if codes[i] is None else code_to_icon(int(codes[i])),
+            precip_mm=None if precs[i] is None else round(precs[i], 1),
+            gust_ms=None if gusts[i] is None else round(gusts[i]),
+        ))
+    return sorted(out, key=lambda h: h.hour)
 
 
 def _aggregate(hourly: dict) -> list[DayForecast]:

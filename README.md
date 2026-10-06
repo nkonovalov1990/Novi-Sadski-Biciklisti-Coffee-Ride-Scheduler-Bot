@@ -5,8 +5,13 @@ choose, it posts a **7-day morning weather forecast for Novi Sad** as a monospac
 message, then **two polls**: when to go for coffee, and where. Both are read the same
 evening and the outcome is posted as one message (results stay visible).
 
+Separately, `/antikafa_subota` and `/antikafa_nedelja` start an **antikafa** — an ad-hoc
+Saturday or Sunday evening, with its own pinned poll and an hourly forecast.
+
 It also responds to chat commands (`/weather`, `/table`, `/poll`) so you can
-trigger things on demand. Code lives on GitHub, runs on **Railway** as an always-on service.
+trigger things on demand — though not instantly, see [How scheduling works](#how-scheduling-works).
+Code lives on GitHub, runs on **Railway** as an **hourly cron job** — there is no container
+running around the clock.
 
 ---
 
@@ -39,10 +44,14 @@ trigger things on demand. Code lives on GitHub, runs on **Railway** as an always
    | | Question | Options |
    |---|---|---|
    | **When** | *«Когда кафа?…»* (`POLL_QUESTION`) | fixed: **Вторник, Среда, Четверг, Пятница** (`POLL_OPTIONS`) |
-   | **Where** | *«Где кафа?…»* (`PLACE_QUESTION`) | **Рибарско острво**, **Футошки Парк**, **Дечје игралиште код Градске плаже «Штранд»** (`PLACE_OPTIONS`) — and voters may **add their own** |
+   | **Where** | *«Где кафа?…»* (`PLACE_QUESTION`) | **Рибарско острво**, **Футошки Парк**, **Дечје игралиште код Градске плаже «Штранд»**, **Официрска плажа**, **Шодрош** (`PLACE_OPTIONS`) — and voters may **add their own** |
 
    The "where" poll sets `allow_adding_options`, so anyone can append a place that wasn't on
    the list. The "when" poll does not — the four days are deliberate.
+
+   The **«Когда кафа?»** poll is **pinned when it is posted, with a notification to every
+   member**, so nobody has to scroll to find what they are voting on. It is unpinned when the
+   poll closes.
 
 3. **Result** — on the **same day the polls were published** (Monday) at `COFFEE_HOUR`
    (default 20:00) the bot closes both polls and posts one message:
@@ -57,6 +66,10 @@ trigger things on demand. Code lives on GitHub, runs on **Railway** as an always
    ```
 
    It does **not** wait for the next day.
+   - The message is **pinned, with a notification to every member**, and stays pinned until the
+     **end of the day the coffee actually happens** — pinned on Monday evening, unpinned once
+     Tuesday is over — so it is still at the top of the chat on the morning of the ride. The
+     hourly pass does the unpinning.
    - The **winning day** comes from Telegram's own vote counts. **Ties** go to the **nearest** day.
    - The **place** is counted **only among the people who voted for the winning day** — whoever
      picked Wednesday has no say in where the Tuesday ride goes. Ties go to whichever place
@@ -82,13 +95,17 @@ polls the bot itself created. So the bot:
   since an added option's text can't be known in advance;
 - at `COFFEE_HOUR`, intersects the two sets and renders the result.
 
-**The caveat worth knowing:** `poll_answer` updates only arrive while the process is running.
-Telegram retains undelivered updates for about 24 hours, so a restart or short outage is fine,
-but if the bot is down for a long stretch on poll day, votes cast in that window still count
-toward the **day** (Telegram's own counts are authoritative there) while being invisible to the
-**place** tally. There is no API to read a poll's ballots after the fact.
+**The caveat worth knowing:** voting in a published poll does **not** need the bot to be
+running — Telegram queues the `poll_answer` updates and the next hourly run collects them.
+Telegram retains undelivered updates for only about 24 hours. An hourly interval is
+comfortably inside that, but after a long outage (a failing deploy, a lost token) individual
+vote records can be **unrecoverable**: votes cast in the lost window still count toward the
+**day** (Telegram's own counts are authoritative there) while being invisible to the **place**
+tally. There is no API to read a poll's ballots after the fact, and nothing here promises to
+recover them.
 
-This also makes the Railway **Volume** load-bearing: ballots live only in that SQLite file.
+This also makes the Railway **Volume** load-bearing: ballots live only in that SQLite file,
+and the container is destroyed and recreated between runs.
 
 > Two limits that *used* to shape this design are gone as of Bot API 10.x: polls now support
 > `allow_adding_options`, and `open_period` reaches ~30 days rather than 600 seconds. The bot
@@ -126,25 +143,53 @@ oddly, the plain `<pre>` text view (`/weather`) is the safe default.
 
 ## How scheduling works
 
-The bot runs as **one always-on process** (`python -m bot serve`) that does two things at once:
+In production the bot is **not** a running process. Railway starts a container once an hour
+(`python -m bot tick`, cron `0 * * * *`); the run does one bounded pass and exits. In order,
+one run:
 
-- **Listens for commands** in chat (`/weather`, `/table`, `/poll`, …) and replies instantly.
-- **Watches the schedule**: once an hour it checks the local (`TIMEZONE`) time and posts the
-  weekly forecast + polls when `weekday == POST_WEEKDAY` and `hour >= POST_HOUR` (once per ISO
-  week, dedup via the state DB), and closes any poll older than `POLL_OPEN_HOURS`.
+1. **Takes an exclusive lease**, so two overlapping runs cannot both act.
+2. **Drains the queued Telegram updates** with repeated short `getUpdates` calls — no long
+   polling — persisting each update and the read offset *before* confirming them back to
+   Telegram, so nothing is confirmed away before it is safely stored.
+3. **Applies them**: votes, poll state and chat commands (`/weather`, `/table`, `/poll`, …).
+4. **Runs the schedule**: it checks the local (`TIMEZONE`) time and posts the weekly forecast
+   + polls when `weekday == POST_WEEKDAY` and `hour >= POST_HOUR` (once per ISO week, dedup via
+   the state DB), closes any poll older than `POLL_OPEN_HOURS`, publishes the coffee result,
+   unpins the coffee and antikafa result messages once the day they announce is past, and
+   retries any unpin Telegram refused earlier — a dropped unpin would otherwise leave a
+   message pinned forever, since nothing else points at it.
+5. **Exits.** It never sleeps waiting for the next hour — that is Railway's job.
 
-The `hour >= POST_HOUR` condition (rather than `== `) means that if the bot was down at the
-exact hour, it still catches up later the same day — the weekly dedup guarantees a single post.
+The `hour >= POST_HOUR` condition (rather than `== `) means that if a run was missed at the
+exact hour, a later one still catches up the same day — the weekly dedup guarantees a single
+post. The evening announcement works the same way, within a limit: a missed coffee result can
+still be published automatically until **08:00 the next morning** (in `TIMEZONE`), and not
+after. With runs on the hour, the last ordinary slot before that boundary is 07:00.
 
-Because the bot keeps its own clock in `TIMEZONE`, the schedule is **DST-safe** — "Monday 09:00
-Belgrade" stays correct year-round. Change it any time via the `POST_WEEKDAY` / `POST_HOUR` env
-vars.
+Because the bot keeps its own clock in `TIMEZONE` rather than using the container's local
+clock, the schedule is **DST-safe** — "Monday 09:00 Belgrade" stays correct year-round. Change
+it any time via the `POST_WEEKDAY` / `POST_HOUR` env vars.
 
-> **Why always-on?** A Telegram bot only reacts to commands while a backend is running
-> (long-polling or a webhook) — BotFather just registers the bot, it doesn't run your logic.
-> So to have commands work anytime, the process must stay up. A long-poll loop is cheap (it
-> mostly sleeps waiting on Telegram). If you'd rather not run anything 24/7, see
-> [Cron-only alternative](#cron-only-alternative) below.
+**What this means in practice:**
+
+- **Voting needs nothing running.** Votes queue up at Telegram and are collected on the next
+  run (see [the caveat above](#how-the-who-voted-for-what-part-works)).
+- **Chat commands are not instant.** `/weather`, `/cancel`, the antikafa commands and the rest
+  are answered on the next *successful* run — normally up to about an hour later, plus
+  container start-up. Don't expect an immediate reply.
+- **Telegram keeps undelivered updates for about 24 hours.** Hourly is comfortably inside
+  that, but after a long outage individual vote records may be unrecoverable.
+- **Each run has a finite time budget** (`TICK_BUDGET_SECONDS`, default 240). When it is spent
+  the run saves its progress and exits rather than holding the container. This matters because
+  Railway skips a scheduled run if the previous one is still going — an unbounded run would
+  silently starve the schedule.
+
+> **Why not always-on?** A Telegram bot only reacts to anything while some backend asks
+> Telegram for updates — BotFather just registers the bot, it doesn't run your logic. Instead
+> of keeping that backend up 24/7, the bot lets Telegram hold the updates and collects them in
+> one short batch per hour; that is what the ~24-hour retention makes safe. The cost is the
+> reply delay above. `python -m bot serve` still exists, but only for **local diagnostics**
+> (see [Local development](#local-development)); production must not depend on it.
 
 ---
 
@@ -153,7 +198,9 @@ vars.
 ### 1. Create the bot
 1. Talk to [@BotFather](https://t.me/BotFather) → `/newbot` → copy the **token**.
 2. Add the bot to your group and make it an **admin** (simplest way to guarantee it can post
-   photos and polls; also grant **"Delete messages"** so it can clean up command messages).
+   photos and polls; also grant **"Delete messages"** so it can clean up command messages,
+   and **"Pin messages"** so it can pin the coffee day poll, the antikafa poll and both result
+   messages — and unpin them again later).
 
 ### 2. Find the chat ID
 1. Add the bot to the group and send any message there.
@@ -163,29 +210,84 @@ vars.
 ### 3. Deploy on Railway
 1. Push this repo to GitHub.
 2. On [Railway](https://railway.app): **New Project → Deploy from GitHub repo**.
-3. Railway reads `railway.json` (start `python -m bot serve`) and `nixpacks.toml`
-   (installs DejaVu fonts).
+3. Railway reads `railway.json` (start `python -m bot tick`, cron schedule `0 * * * *`, restart
+   policy `NEVER` — a cron job that exits successfully must not be restarted into a loop) and
+   `nixpacks.toml` (installs DejaVu fonts). The service therefore runs once an hour and
+   exits; it does not stay up between runs.
 4. **Variables** — set at least:
    - `TELEGRAM_BOT_TOKEN`
    - `TELEGRAM_CHAT_ID`
    - `DATA_DIR=/data`
    - (optional) `POST_WEEKDAY`, `POST_HOUR`, `POLL_QUESTION`, `PLACE_OPTIONS`,
-     `ADMIN_USER_IDS`, … — see `.env.example`.
-5. **Add a Volume** (Service → *Settings → Volumes*) mounted at **`/data`**. This keeps the
-   weekly-dedup, open polls **and the recorded ballots** across restarts. Without it a redeploy
-   on poll day loses who voted for what, and the location result degrades to «место не выбрали».
+     `ADMIN_USER_IDS`, `TICK_BUDGET_SECONDS`, … — see `.env.example`.
+5. **Add a Volume** (Service → *Settings → Volumes*) mounted at **`/data`**. This is
+   **required, not optional**: the vote records, the update read-offset and any unfinished
+   work all live in the SQLite file there, and the container is destroyed and recreated
+   between runs. Without a volume every run starts from nothing — ballots are lost, the weekly
+   dedup is forgotten, and the location result degrades to «место не выбрали».
 
-That's it — the bot stays up, answers commands, and posts on schedule.
+   Setting `DATA_DIR=/data` does **not** by itself prove a volume is mounted there — the
+   variable only tells the bot where to write. Check in the Railway UI that the volume exists
+   and is attached to this service at `/data`.
 
-> **Test immediately:** send `/weather` or `/table` in any chat the bot is in — the full
-> weekly post (forecast + both polls) is only ever made by the schedule.
+That's it — Railway starts the bot once an hour, it collects votes and commands, posts on
+schedule and exits.
 
-#### Cron-only alternative
+> **Not verified:** this documentation change was made without access to the live Railway
+> project. Nothing here confirms that the service is currently set to the cron schedule, that
+> a volume is mounted, or that the variables above are set — check each in the Railway UI
+> after deploying.
 
-If you don't want an always-on process (and don't need interactive commands), set the
-`startCommand` to `python -m bot tick` and add a **Cron Schedule** of `0 * * * *` in the
-service settings. The hourly job posts at your slot and closes due polls, but won't respond to
-chat commands. The Volume is still required.
+> **Test:** send `/weather` or `/table` in any chat the bot is in and wait for the next run —
+> the reply arrives on the next successful run, up to about an hour later plus container
+> start-up. The full weekly post (forecast + both polls) is only ever made by the schedule.
+
+---
+
+## The antikafa
+
+A separate, **manual** flow for a Saturday or Sunday evening — nothing about it is on a
+schedule. `/antikafa_subota` (or `/antikafa_nedelja`) posts three things, in the same order as
+the weekly coffee post — forecast first, then the polls:
+
+1. **The evening forecast** — the same table, but a row per clock hour from 18:00 to 23:00,
+   headed *«Погода в субботу с 18:00 до 23:00»*. This step is **best effort**, and because it
+   comes first a failure here happens before anything else is posted, rather than after the
+   polls are already up.
+2. **«Антикафа в субботу»** — one option, **Да**, with «+ Добавить ответ» on. This message is
+   **pinned, with a notification to everyone**. Posting a new set first retires any unfinished
+   one in that chat (closed and unpinned, silently).
+3. **«Где антикафа?»** — Официрска плажа, Шодрош, and whatever people add.
+
+The day is decided by the command, not by a vote — it is always the **nearest** Saturday or
+Sunday, today included.
+
+`/antikafa_itog` closes both polls, unpins the first, and posts the result — which is itself
+**pinned, with a notification to everyone**, and unpinned by the hourly pass once the antikafa
+evening's day has passed:
+
+```
+🍷 Антикафа в субботу
+📍 Шодрош
+
+Голоса тех, кто ответил «Да»:
+• Шодрош — 5
+• Официрска плажа — 2
+```
+
+Places are counted **only among the people who answered «Да»** — adding your own answer to the
+first poll is not the same as saying you are in, so those voters don't get a say in where.
+If nobody said «Да», the bot posts *«Никто не собрался — антикафы не будет»* instead.
+
+The result is written to the database **before** it is sent, so if the message fails to go out,
+running the command again finishes the job instead of losing the outcome with the ballots.
+
+**Lifetime.** An antikafa set is exempt from the 24-hour reaper that closes the weekly polls —
+it waits for `/antikafa_itog` however long that takes. It is not exempt forever: once its
+evening is in the past, the hourly pass closes and unpins it silently, with no announcement.
+`/cancel` is the coffee cancel and deliberately leaves the antikafa alone. It unpins
+everything it closes, including a result message it has already published — cancelling is
+silent, so leaving «Кофе во вторник» pinned all Tuesday would be worse than saying nothing.
 
 ---
 
@@ -205,28 +307,36 @@ All via environment variables (see [`.env.example`](.env.example)):
 | `POLL_QUESTION` | *Когда кафа?…* | poll title |
 | `POLL_OPTIONS` | *Вторник, Среда, Четверг, Пятница* | comma-separated answer options |
 | `PLACE_QUESTION` | *Где кафа?…* | title of the location poll |
-| `PLACE_OPTIONS` | *Рибарско острво, Футошки Парк, Дечје игралиште…* | comma-separated starting options; voters can add more |
+| `PLACE_OPTIONS` | *Рибарско острво, Футошки Парк, Дечје игралиште…, Официрска плажа, Шодрош* | comma-separated starting options; voters can add more |
+| `ANTIKAFA_OPTIONS` | *Да* | answers to the «Антикафа в субботу» poll; voters can add more |
+| `ANTIKAFA_PLACE_QUESTION` | *Где антикафа?* | title of the antikafa location poll |
+| `ANTIKAFA_PLACE_OPTIONS` | *Официрска плажа, Шодрош* | its starting options; voters can add more |
 | `POLL_OPEN_HOURS` | `24` | hours before the bot closes the polls |
 | `COFFEE_ENABLED` | `true` | announce the winning day after the poll closes |
 | `COFFEE_HOUR` | `20` | hour of day to post the «Кофе во …» message |
 | `IMAGE_LANG` | `ru` | forecast language: weekdays, units, labels (`ru`/`en`/`sr`) |
-| `DATA_DIR` | `./data` | where the SQLite state file lives (use `/data` on Railway) |
+| `DATA_DIR` | `./data` | where the SQLite state file lives (use `/data` on Railway, **with a Volume mounted there**) |
+| `TICK_BUDGET_SECONDS` | `240` | wall-clock budget for one hourly run; when spent, the run saves its progress and exits rather than holding the container |
 | `ADMIN_USER_IDS` | *(empty)* | user IDs allowed to run commands; empty = group admins (dynamic) |
 
 ---
 
 ## Chat commands
 
-Once the bot is running (`serve`), send these in any chat it's a member of (in groups make it
-admin, or use `/cmd@YourBot`). Posts land in **the chat the command came from**, so a test group
-stays isolated from your production chat:
+Send these in any chat the bot is a member of (in groups make it admin, or use `/cmd@YourBot`).
+They are answered on the **next successful hourly run** — normally up to about an hour later,
+plus container start-up — not instantly. Posts land in **the chat the command came from**, so a
+test group stays isolated from your production chat:
 
 | Command | What it does |
 |---|---|
 | `/weather` | **Only** the forecast text |
 | `/table` | Native **table** view (real `<table>` via `sendRichMessage`, test) |
-| `/poll` | **Only** the two polls — day and place (for testing) |
+| `/poll` | **Only** the two polls — day and place (for testing). The day poll is **pinned with a notification to everyone**, exactly as in the weekly post — so testing it in the production group notifies every member |
 | `/closepoll` | Close **this chat's** polls now and announce the result (test) |
+| `/antikafa_subota` | Antikafa on the **nearest Saturday**: that evening's forecast + two polls |
+| `/antikafa_nedelja` | The same for the **nearest Sunday** |
+| `/antikafa_itog` | Close this chat's antikafa polls and post the result |
 | `/cancel` | Cancel this week's coffee — the result isn't published (see below) |
 | `/chatid` | Replies with the chat's id (handy for `TELEGRAM_CHAT_ID`) |
 | `/ping` | Replies `pong` |
@@ -248,7 +358,8 @@ tidy. In groups this requires the bot to be an **admin with the "Delete messages
 
 **Cancelling a week** — `/cancel` (the full name `/cancel-publication-of-voting-results` also
 works as typed text) cancels the current week's coffee: it **silently** closes the poll so the
-Monday-20:00 result **isn't published** (no public notice is sent). Run again → «уже отменён»;
+Monday-20:00 result **isn't published** (no public notice is sent). Like every command it only
+takes effect on the next run, so send it well before `COFFEE_HOUR`. Run again → «уже отменён»;
 no poll this week → «нет активного опроса». Note: if the result was already published, cancelling
 can't unsend it. Telegram's command menu only lists names ≤32 chars made of `a-z0-9_`, so the
 long hyphenated name can't autocomplete — `/cancel` is the menu entry.
@@ -256,8 +367,8 @@ long hyphenated name can't autocomplete — `/cancel` is the menu entry.
 ## CLI commands
 
 ```bash
-python -m bot serve       # always-on: chat commands + weekly schedule (Railway uses this)
-python -m bot tick        # one-shot scheduled pass (for a cron deployment instead of serve)
+python -m bot tick        # one bounded hourly run: updates + schedule, then exit (Railway cron uses this)
+python -m bot serve       # local diagnostics only — not required, and not used, in production
 python -m bot post        # force a post into TELEGRAM_CHAT_ID now
 python -m bot close-due   # close any polls past POLL_OPEN_HOURS now
 python -m bot preview --text    # print the text forecast message to stdout
@@ -265,6 +376,27 @@ python -m bot preview --table   # print the rich-message <table> HTML to stdout
 python -m bot preview           # render the (legacy) PNG image to forecast_preview.png
 python -m bot preview --sample  # any of the above with built-in data (no network)
 ```
+
+## Tests
+
+```bash
+python tests/run_all.py
+```
+
+No pytest and no network. Every test builds a temporary SQLite file and a fake
+Telegram client, so nothing reaches a real chat and no real database is touched.
+Two suites: `tests/test_flow.py` covers the weekly coffee pair, the antikafa set,
+pinning and the renderers; `tests/test_tick.py` covers the hourly architecture —
+the update queue and its offset, leases, the 08:00 recovery window, recovering a
+result from stored counts, cancelling a whole week, command authorisation and
+migrating an old database.
+
+What they do **not** cover: they exercise this code against a fake, not against
+Telegram or Railway. Anything that depends on the live service — the volume, the
+cron schedule, whether Telegram accepts a particular request — has to be checked
+there.
+
+---
 
 ## Local development
 
@@ -277,4 +409,5 @@ python -m bot serve                     # run the bot, then send /weather in you
 ```
 
 Run `serve` locally and the bot will answer your commands in Telegram while your laptop is on —
-good for a quick test before deploying to Railway for 24/7.
+good for a quick test before deploying. It is a diagnostic aid only: production runs the hourly
+`tick` on Railway, and nothing there depends on `serve`.
