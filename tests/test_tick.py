@@ -485,16 +485,23 @@ check("после исчерпания попыток имя остаётся н
       app.resolve_bot_username(FlakyMe(9), attempts=2, delay=0) is None)
 
 # ============ команда из очереди опережает автоматический итог ==============
+# /cancel cancels "the current ISO week", and the command handler reads the real
+# clock rather than the simulated one — so this scenario has to be staged in the
+# week the test actually runs in, not on a fixed date.
+_today = datetime.now(TZ)
+THIS_MONDAY = (_today - timedelta(days=_today.weekday())).replace(
+    hour=9, minute=0, second=0, microsecond=0)
+
 with tempfile.TemporaryDirectory() as d:
     cfg, store = cfg_for(d, admin_user_ids=[11]), Store(d)
     tg = QueueTG()
-    run_once(cfg, tg, store, MON)
+    run_once(cfg, tg, store, THIS_MONDAY)
     day = [p for p in store.open_polls() if p.role == "day"][0]
     pid = tg.polls[day.message_id]["poll_id"]
     tg.enqueue(answer(pid, 11, [tg.polls[day.message_id]["options"][0][0]]))
     tg.polls[day.message_id]["counts"][tg.polls[day.message_id]["options"][0][0]] = 1
     tg.enqueue(command(-100, "/cancel"))        # накопилась перед вечерним запуском
-    run_once(cfg, tg, store, datetime(2026, 10, 5, 20, tzinfo=TZ))
+    run_once(cfg, tg, store, THIS_MONDAY.replace(hour=20))
     check("/cancel из очереди отрабатывает до автоматического объявления",
           not any("Кофе" in m for m in msgs(tg)), str(msgs(tg)))
 

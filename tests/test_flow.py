@@ -275,9 +275,9 @@ with tempfile.TemporaryDirectory() as d:
     check("антикафа: итог откреплён после субботы",
           result_id in tg.unpinned, str(tg.unpinned))
 
-check("кафа: пять вариантов места",
-      app.DEFAULT_PLACE_OPTIONS[-2:] == ["Официрска плажа", "Шодрош"]
-      and len(app.DEFAULT_PLACE_OPTIONS) == 5, str(app.DEFAULT_PLACE_OPTIONS))
+check("кафа: шесть вариантов места",
+      app.DEFAULT_PLACE_OPTIONS[-3:] == ["Официрска плажа", "Шодрош", "Лимански парк"]
+      and len(app.DEFAULT_PLACE_OPTIONS) == 6, str(app.DEFAULT_PLACE_OPTIONS))
 
 # ======================= устойчивость закреплений ===========================
 with tempfile.TemporaryDirectory() as d:
@@ -382,6 +382,37 @@ check("пропуски в часах рисуются прочерком",
       render_hours_rich_html(gap, "t", "ru"))
 
 
+
+# ============================== годовщина ===================================
+JUL25 = datetime(2026, 7, 25, 9, 0, tzinfo=TZ)   # суббота, первая годовщина
+
+with tempfile.TemporaryDirectory() as d:
+    cfg, tg, store = cfg_for(d), FakeTG(), Store(d)
+    app.scheduled_pass(cfg, tg, store, JUL25.replace(hour=8))
+    before = msgs(tg)
+    app.scheduled_pass(cfg, tg, store, JUL25)
+    app.scheduled_pass(cfg, tg, store, JUL25.replace(hour=14))   # ещё запуски в тот же день
+    out = msgs(tg)
+    check("до POST_HOUR годовщина не постится", before == [], str(before))
+    check("годовщина постится один раз за день", len(out) == 1, str(out))
+    check("в поздравлении верное число лет", "Вместе уже 1 год." in out[0], out[0])
+
+with tempfile.TemporaryDirectory() as d:
+    cfg, tg, store = cfg_for(d), FakeTG(), Store(d)
+    app.scheduled_pass(cfg, tg, store, JUL25.replace(day=24))
+    app.scheduled_pass(cfg, tg, store, JUL25.replace(day=26))
+    check("в другие дни года молчит", msgs(tg) == [], str(msgs(tg)))
+
+with tempfile.TemporaryDirectory() as d:
+    cfg, tg, store = cfg_for(d), FakeTG(), Store(d)
+    app.scheduled_pass(cfg, tg, store, JUL25)
+    app.scheduled_pass(cfg, tg, store, JUL25.replace(year=2030))
+    out = msgs(tg)
+    check("следующий год — новое поздравление",
+          len(out) == 2 and "Вместе уже 5 лет." in out[1], str(out))
+
+check("склонение лет", [i18n.years_old(n, "ru") for n in (1, 2, 5, 11, 21)]
+      == ["1 год", "2 года", "5 лет", "11 лет", "21 год"])
 
 if __name__ == "__main__":
     sys.exit(0 if report("flow") else 1)

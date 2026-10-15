@@ -153,6 +153,17 @@ LABELS = {
         "anti_none": "Nobody is in — no antikafa this time.",
         "anti_no_poll": "There's no open antikafa poll in this chat.",
         "evening_note": "Weather {day} from {start} to {end}",
+        "anniversary": (
+            "🎂 Happy anniversary!\n\n"
+            "On 25 July 2025 we had our first kafa — that is where this chat "
+            "began.\nTogether for {years} now.\n\n"
+            "Thank you to everyone who came along. Those who dropped by once, "
+            "and those who are with us almost every week.\n\n"
+            "Life in emigration these days is hard to picture without the "
+            "weekly kafa. It is not just a weekly kafa — it is one of the ways "
+            "we keep what is left of our sanity.\n\n"
+            "Peace to all! 🚲 ☕ ☮️"
+        ),
     },
     "ru": {
         "title": "Погода в {city} на 7 дней",
@@ -179,6 +190,17 @@ LABELS = {
         "anti_none": "Никто не собрался — антикафы не будет.",
         "anti_no_poll": "В этом чате нет открытого опроса про антикафу.",
         "evening_note": "Погода {day} с {start} до {end}",
+        "anniversary": (
+            "🎂 Сегодня годовщина!\n\n"
+            "25 июля 2025 года была первая кафа — с неё начался этот чат.\n"
+            "Вместе уже {years}.\n\n"
+            "Спасибо всем, кто приезжал. Тем, кто заглянул на один раз, и тем, "
+            "кто с нами почти каждую неделю.\n\n"
+            "Без еженедельной кафы уже сложно представить нынешнюю жизнь в "
+            "эмиграции. Это не просто еженедельная кафа — это один из способов "
+            "сохранить остатки рассудка.\n\n"
+            "Всем мир! 🚲 ☕ ☮️"
+        ),
     },
     "sr": {
         "title": "Vreme u {city} — 7 dana",
@@ -205,8 +227,48 @@ LABELS = {
         "anti_none": "Niko se nije prijavio — nema antikafe.",
         "anti_no_poll": "U ovom četu nema otvorene ankete o antikafi.",
         "evening_note": "Vreme {day} od {start} do {end}",
+        "anniversary": (
+            "🎂 Danas je godišnjica!\n\n"
+            "25. jula 2025. bila je prva kafa — tu je počeo ovaj čet.\n"
+            "Zajedno već {years}.\n\n"
+            "Hvala svima koji su dolazili. I onima koji su svratili jednom, i "
+            "onima koji su s nama skoro svake nedelje.\n\n"
+            "Današnji život u emigraciji se teško zamišlja bez nedeljne kafe. "
+            "Nije to samo nedeljna kafa — to je jedan od načina da sačuvamo "
+            "ostatke razuma.\n\n"
+            "Mir svima! 🚲 ☕ ☮️"
+        ),
     },
 }
+
+
+# The first kafa, 25 July 2025 — the chat's birthday.
+FIRST_COFFEE_YEAR, FIRST_COFFEE_MONTH, FIRST_COFFEE_DAY = 2025, 7, 25
+
+# (1, 2-4, 5+): Russian and Serbian decline alike; English only needs 1 vs rest.
+YEAR_FORMS = {
+    "ru": ("год", "года", "лет"),
+    "sr": ("godina", "godine", "godina"),
+    "en": ("year", "years", "years"),
+}
+
+
+def years_old(n: int, lang: str) -> str:
+    one, few, many = YEAR_FORMS[lang_or_default(lang)]
+    if 11 <= n % 100 <= 14:
+        word = many
+    elif n % 10 == 1:
+        word = one
+    elif 2 <= n % 10 <= 4:
+        word = few
+    else:
+        word = many
+    return f"{n} {word}"
+
+
+def anniversary_text(years: int, lang: str) -> str:
+    lang = lang_or_default(lang)
+    return LABELS[lang]["anniversary"].format(years=years_old(years, lang))
 
 
 def lang_or_default(lang: str) -> str:

@@ -30,6 +30,7 @@ DEFAULT_PLACE_OPTIONS = [
     "Дечје игралиште код Градске плаже «Штранд»",
     "Официрска плажа",
     "Шодрош",
+    "Лимански парк",
 ]
 
 
@@ -843,6 +844,19 @@ def scheduled_pass(cfg: Config, tg: TelegramClient, store: Store, now: datetime,
     reap_result_pins(cfg, tg, store, now)
     reap_unpins(cfg, tg, store, now)
     reap_closes(cfg, tg, store, now)
+
+    # Before the weekly block: that one returns early once the week is posted,
+    # and 25 July lands on a Monday often enough to matter.
+    if ((now.month, now.day) == (i18n.FIRST_COFFEE_MONTH, i18n.FIRST_COFFEE_DAY)
+            and now.hour >= cfg.post_hour):
+        # The posts table is just an atomic once-per-key gate here.
+        # shortcut: claimed before sending, so a failed send drops that year's
+        # greeting; give it a stage like the weekly post if that ever matters.
+        if store.claim_post(f"anniversary-{now.year}", now):
+            years = now.year - i18n.FIRST_COFFEE_YEAR
+            tg.send_message(i18n.anniversary_text(years, cfg.image_lang),
+                            chat_id=cfg.chat_id)
+            log.info("Posted the %d-year anniversary greeting", years)
 
     if now.weekday() == cfg.post_weekday and now.hour >= cfg.post_hour:
         week_key = now.strftime("%G-W%V")
