@@ -159,9 +159,6 @@ LABELS = {
             "began.\nTogether for {years} now.\n\n"
             "Thank you to everyone who came along. Those who dropped by once, "
             "and those who are with us almost every week.\n\n"
-            "Life in emigration these days is hard to picture without the "
-            "weekly kafa. It is not just a weekly kafa — it is one of the ways "
-            "we keep what is left of our sanity.\n\n"
             "Peace to all! 🚲 ☕ ☮️"
         ),
     },
@@ -196,9 +193,6 @@ LABELS = {
             "Вместе уже {years}.\n\n"
             "Спасибо всем, кто приезжал. Тем, кто заглянул на один раз, и тем, "
             "кто с нами почти каждую неделю.\n\n"
-            "Без еженедельной кафы уже сложно представить нынешнюю жизнь в "
-            "эмиграции. Это не просто еженедельная кафа — это один из способов "
-            "сохранить остатки рассудка.\n\n"
             "Всем мир! 🚲 ☕ ☮️"
         ),
     },
@@ -233,9 +227,6 @@ LABELS = {
             "Zajedno već {years}.\n\n"
             "Hvala svima koji su dolazili. I onima koji su svratili jednom, i "
             "onima koji su s nama skoro svake nedelje.\n\n"
-            "Današnji život u emigraciji se teško zamišlja bez nedeljne kafe. "
-            "Nije to samo nedeljna kafa — to je jedan od načina da sačuvamo "
-            "ostatke razuma.\n\n"
             "Mir svima! 🚲 ☕ ☮️"
         ),
     },
