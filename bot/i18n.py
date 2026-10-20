@@ -60,7 +60,7 @@ def coffee_text(weekday: int, lang: str) -> str:
 
 
 def place_block(winner: str | None, tally: list[tuple[str, int]],
-                header: str, lang: str) -> str:
+                header: str, lang: str, tie: str = "") -> str:
     """The location part of an announcement, under a caller-supplied header.
 
     Option texts can be written by anyone in the chat (polls allow adding
@@ -76,6 +76,8 @@ def place_block(winner: str | None, tally: list[tuple[str, int]],
         lines.append("")
         lines.append(header)
         lines += [f"• {html.escape(text)} — {n}" for text, n in tally]
+    if tie:
+        lines += ["", tie]
     return "\n".join(lines)
 
 
@@ -153,6 +155,9 @@ LABELS = {
         "anti_none": "Nobody is in — no antikafa this time.",
         "anti_no_poll": "There's no open antikafa poll in this chat.",
         "evening_note": "Weather {day} from {start} to {end}",
+        "and": "and",
+        "tie_coin": "🪙 A tie: {names} — {n} {votes} each. Tossed a coin → {winner}",
+        "tie_dice": "🎲 A tie: {names} — {n} {votes} each. Rolled a die → {winner}",
         "anniversary": (
             "🎂 Happy anniversary!\n\n"
             "On 25 July 2025 we had our first kafa — that is where this chat "
@@ -187,6 +192,9 @@ LABELS = {
         "anti_none": "Никто не собрался — антикафы не будет.",
         "anti_no_poll": "В этом чате нет открытого опроса про антикафу.",
         "evening_note": "Погода {day} с {start} до {end}",
+        "and": "и",
+        "tie_coin": "🪙 Ничья: {names} — по {n} {votes}. Подбросил монетку → {winner}",
+        "tie_dice": "🎲 Ничья: {names} — по {n} {votes}. Бросил кубик → {winner}",
         "anniversary": (
             "🎂 Сегодня годовщина!\n\n"
             "25 июля 2025 года была первая кафа — с неё начался этот чат.\n"
@@ -221,6 +229,9 @@ LABELS = {
         "anti_none": "Niko se nije prijavio — nema antikafe.",
         "anti_no_poll": "U ovom četu nema otvorene ankete o antikafi.",
         "evening_note": "Vreme {day} od {start} do {end}",
+        "and": "i",
+        "tie_coin": "🪙 Nerešeno: {names} — po {n} {votes}. Bacio novčić → {winner}",
+        "tie_dice": "🎲 Nerešeno: {names} — po {n} {votes}. Bacio kockicu → {winner}",
         "anniversary": (
             "🎂 Danas je godišnjica!\n\n"
             "25. jula 2025. bila je prva kafa — tu je počeo ovaj čet.\n"
@@ -244,17 +255,42 @@ YEAR_FORMS = {
 }
 
 
-def years_old(n: int, lang: str) -> str:
-    one, few, many = YEAR_FORMS[lang_or_default(lang)]
+VOTE_FORMS = {
+    "ru": ("голос", "голоса", "голосов"),
+    "sr": ("glas", "glasa", "glasova"),
+    "en": ("vote", "votes", "votes"),
+}
+
+
+def _plural(n: int, one: str, few: str, many: str) -> str:
     if 11 <= n % 100 <= 14:
-        word = many
-    elif n % 10 == 1:
-        word = one
-    elif 2 <= n % 10 <= 4:
-        word = few
-    else:
-        word = many
-    return f"{n} {word}"
+        return many
+    if n % 10 == 1:
+        return one
+    if 2 <= n % 10 <= 4:
+        return few
+    return many
+
+
+def years_old(n: int, lang: str) -> str:
+    return f"{n} {_plural(n, *YEAR_FORMS[lang_or_default(lang)])}"
+
+
+def tie_note(tied: list[str], votes: int, winner: str, lang: str) -> str:
+    """«Ничья: A и B — по 3 голоса. Подбросил монетку → A»
+
+    A coin for two places, a die for more. Names come from poll options anyone
+    can write, so they are escaped like the rest of the announcement.
+    """
+    lang = lang_or_default(lang)
+    L = LABELS[lang]
+    safe = [html.escape(t) for t in tied]
+    names = f" {L['and']} ".join([", ".join(safe[:-1]), safe[-1]] if len(safe) > 2
+                                 else safe)
+    key = "tie_coin" if len(tied) == 2 else "tie_dice"
+    return L[key].format(names=names, n=votes,
+                         votes=_plural(votes, *VOTE_FORMS[lang]),
+                         winner=html.escape(winner))
 
 
 def anniversary_text(years: int, lang: str) -> str:

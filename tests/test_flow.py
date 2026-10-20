@@ -383,6 +383,44 @@ check("пропуски в часах рисуются прочерком",
 
 
 
+# ============================== ничья по месту ==============================
+def _tie_run(d, place_picks):
+    """Одна неделя, где участники голосуют за разные места. Возвращает итог."""
+    cfg, tg, store = cfg_for(d), FakeTG(), Store(d)
+    app.do_post(cfg, tg, store, MON)
+    day = [p for p in store.open_polls() if p.role == "day"][0]
+    place = [p for p in store.open_polls() if p.role == "place"][0]
+    for voter, pick in enumerate(place_picks, start=11):
+        vote(store, tg, day.message_id, voter, [0])        # все за вторник
+        vote(store, tg, place.message_id, voter, [pick])
+    app.process_open_polls(cfg, tg, store, datetime(2026, 10, 5, 20, tzinfo=TZ))
+    return msgs(tg)[-1]
+
+
+with tempfile.TemporaryDirectory() as d:
+    out = _tie_run(d, [0, 1])                               # 1:1
+    picked = out.split("📍 ")[1].split("\n")[0]
+    check("ничья двоих: монетка", "🪙" in out and "Ничья:" in out, out)
+    check("ничья двоих: выбранное место названо в приписке",
+          out.rstrip().endswith(picked), out)
+    check("ничья двоих: победитель из числа ничейных",
+          picked in ("Рибарско острво", "Футошки Парк"), picked)
+
+with tempfile.TemporaryDirectory() as d:
+    out = _tie_run(d, [0, 1, 2])                            # 1:1:1
+    check("ничья троих: кубик", "🎲" in out, out)
+
+with tempfile.TemporaryDirectory() as d:
+    out = _tie_run(d, [0, 0, 1])                            # 2:1, ничьей нет
+    check("без ничьей приписки нет",
+          "Ничья" not in out and "📍 Рибарско острво" in out, out)
+
+winners = set()
+for i in range(40):
+    with tempfile.TemporaryDirectory() as d:
+        winners.add(_tie_run(d, [0, 1]).split("📍 ")[1].split("\n")[0])
+check("жребий действительно случайный", len(winners) == 2, str(winners))
+
 # ============================== годовщина ===================================
 JUL25 = datetime(2026, 7, 25, 9, 0, tzinfo=TZ)   # суббота, первая годовщина
 

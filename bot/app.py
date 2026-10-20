@@ -3,6 +3,7 @@ COFFEE_HOUR, poll closing, and the chat-command loop."""
 from __future__ import annotations
 
 import logging
+import random
 import time
 from datetime import date, datetime, time as clock, timedelta
 from zoneinfo import ZoneInfo
@@ -301,15 +302,21 @@ def _place_block(cfg: Config, store: Store, day_poll, place_poll,
         for pid in set(picks):
             counts[pid] = counts.get(pid, 0) + 1
 
-    # built in the poll's own order and sorted by count alone: Python's sort is
-    # stable, so a tie goes to whichever place appears first in the poll
     tally = [(text, counts[pid]) for pid, text
              in store.poll_options(place_poll.poll_id) if counts.get(pid)]
     tally.sort(key=lambda t: -t[1])
     log.info("Place tally in chat %s: cohort=%d, %s",
              day_poll.chat_id, len(cohort), tally)
-    return i18n.place_block(tally[0][0] if tally else None, tally,
-                            header, cfg.image_lang)
+    if not tally:
+        return i18n.place_block(None, [], header, cfg.image_lang)
+
+    # A draw is settled by lot rather than by poll order, and the announcement
+    # says so — picking the first option silently would look arbitrary.
+    top = [text for text, n in tally if n == tally[0][1]]
+    winner = random.choice(top) if len(top) > 1 else top[0]
+    note = (i18n.tie_note(top, tally[0][1], winner, cfg.image_lang)
+            if len(top) > 1 else "")
+    return i18n.place_block(winner, tally, header, cfg.image_lang, tie=note)
 
 
 def _place_result(cfg: Config, store: Store, day_poll, place_poll,
