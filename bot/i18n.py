@@ -60,7 +60,8 @@ def coffee_text(weekday: int, lang: str) -> str:
 
 
 def place_block(winner: str | None, tally: list[tuple[str, int]],
-                header: str, lang: str, tie: str = "") -> str:
+                header: str, lang: str, tie: str = "",
+                day_tie: str = "") -> str:
     """The location part of an announcement, under a caller-supplied header.
 
     Option texts can be written by anyone in the chat (polls allow adding
@@ -72,9 +73,10 @@ def place_block(winner: str | None, tally: list[tuple[str, int]],
     if winner is None:
         return f"📍 {L['place_none']}"
     lines = [f"📍 {html.escape(winner)}"]
+    if day_tie:                      # the lot for the day, right under it
+        lines += ["", day_tie]
     if tally:
-        lines.append("")
-        lines.append(header)
+        lines += ["", header]
         lines += [f"• {html.escape(text)} — {n}" for text, n in tally]
     if tie:
         lines += ["", tie]
@@ -84,6 +86,11 @@ def place_block(winner: str | None, tally: list[tuple[str, int]],
 def weekday_name(weekday: int, lang: str) -> str:
     """As the poll spelled it, so the tie note matches what people voted on."""
     return WEEKDAYS_FULL[lang_or_default(lang)][weekday]
+
+
+def weekday_acc(weekday: int, lang: str) -> str:
+    """«за вторник и среду» — the listing form, not the poll's own."""
+    return DAYS_ACC[lang_or_default(lang)][weekday]
 
 
 def coffee_place_header(weekday: int, lang: str) -> str:
@@ -161,8 +168,8 @@ LABELS = {
         "anti_no_poll": "There's no open antikafa poll in this chat.",
         "evening_note": "Weather {day} from {start} to {end}",
         "and": "and",
-        "tie_coin": "🪙 A tie: {names} — {n} {votes} each. Tossed a coin → {winner}",
-        "tie_dice": "🎲 A tie: {names} — {n} {votes} each. Rolled a die → {winner}",
+        "tie_coin": "🪙 For {names} — {n} {votes} each. Tossed a coin → {winner}",
+        "tie_dice": "🎲 For {names} — {n} {votes} each. Rolled a die → {winner}",
         "anniversary": (
             "🎂 Happy anniversary!\n\n"
             "On 25 July 2025 we had our first kafa — that is where this chat "
@@ -198,8 +205,8 @@ LABELS = {
         "anti_no_poll": "В этом чате нет открытого опроса про антикафу.",
         "evening_note": "Погода {day} с {start} до {end}",
         "and": "и",
-        "tie_coin": "🪙 Ничья: {names} — по {n} {votes}. Подбросил монетку → {winner}",
-        "tie_dice": "🎲 Ничья: {names} — по {n} {votes}. Бросил кубик → {winner}",
+        "tie_coin": "🪙 За {names} — по {n} {votes}. Подбросил монетку → {winner}",
+        "tie_dice": "🎲 За {names} — по {n} {votes}. Бросил кубик → {winner}",
         "anniversary": (
             "🎂 Сегодня годовщина!\n\n"
             "25 июля 2025 года была первая кафа — с неё начался этот чат.\n"
@@ -235,8 +242,8 @@ LABELS = {
         "anti_no_poll": "U ovom četu nema otvorene ankete o antikafi.",
         "evening_note": "Vreme {day} od {start} do {end}",
         "and": "i",
-        "tie_coin": "🪙 Nerešeno: {names} — po {n} {votes}. Bacio novčić → {winner}",
-        "tie_dice": "🎲 Nerešeno: {names} — po {n} {votes}. Bacio kockicu → {winner}",
+        "tie_coin": "🪙 Za {names} — po {n} {votes}. Bacio novčić → {winner}",
+        "tie_dice": "🎲 Za {names} — po {n} {votes}. Bacio kockicu → {winner}",
         "anniversary": (
             "🎂 Danas je godišnjica!\n\n"
             "25. jula 2025. bila je prva kafa — tu je počeo ovaj čet.\n"

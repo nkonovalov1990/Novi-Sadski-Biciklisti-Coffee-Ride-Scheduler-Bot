@@ -275,7 +275,7 @@ def _cohort(store: Store, day_poll, wanted: set[str]) -> set[str]:
 
 
 def _place_block(cfg: Config, store: Store, day_poll, place_poll,
-                 wanted: set[str], header: str) -> str | None:
+                 wanted: set[str], header: str, day_tie: str = "") -> str | None:
     """The location part of an announcement, counting only the ballots of the
     people whose first-poll answer is in `wanted`.
 
@@ -304,7 +304,7 @@ def _place_block(cfg: Config, store: Store, day_poll, place_poll,
     log.info("Place tally in chat %s: cohort=%d, %s",
              day_poll.chat_id, len(cohort), tally)
     if not tally:
-        return i18n.place_block(None, [], header, cfg.image_lang)
+        return i18n.place_block(None, [], header, cfg.image_lang)   # no place line
 
     # A draw is settled by lot rather than by poll order, and the announcement
     # says so — picking the first option silently would look arbitrary.
@@ -312,11 +312,12 @@ def _place_block(cfg: Config, store: Store, day_poll, place_poll,
     winner = random.choice(top) if len(top) > 1 else top[0]
     note = (i18n.tie_note(top, tally[0][1], winner, cfg.image_lang)
             if len(top) > 1 else "")
-    return i18n.place_block(winner, tally, header, cfg.image_lang, tie=note)
+    return i18n.place_block(winner, tally, header, cfg.image_lang, tie=note,
+                            day_tie=day_tie)
 
 
 def _place_result(cfg: Config, store: Store, day_poll, place_poll,
-                  winner: int | None) -> str | None:
+                  winner: int | None, day_tie: str = "") -> str | None:
     """The coffee flavour: the cohort is whoever voted for the winning weekday,
     which Telegram's own counts decided."""
     if winner is None or place_poll is None:
@@ -326,7 +327,7 @@ def _place_result(cfg: Config, store: Store, day_poll, place_poll,
     wanted = {pid for pid, text in store.poll_options(day_poll.poll_id)
               if i18n.name_to_weekday(text) == winner}
     return _place_block(cfg, store, day_poll, place_poll, wanted,
-                        i18n.coffee_place_header(winner, cfg.image_lang))
+                        i18n.coffee_place_header(winner, cfg.image_lang), day_tie)
 
 
 def process_open_polls(cfg: Config, tg: TelegramClient, store: Store, now: datetime,
@@ -425,12 +426,13 @@ def process_open_polls(cfg: Config, tg: TelegramClient, store: Store, now: datet
             log.warning("Poll %s in chat %s won a day that has passed; not "
                         "announcing", p.message_id, p.chat_id)
             winner, announce = None, False
-        place_text = _place_result(cfg, store, p, place, winner)
-        if winner is not None and len(tied_days) > 1:
-            lang = cfg.image_lang
-            note = i18n.tie_note([i18n.weekday_name(wd, lang) for wd in tied_days],
+        lang = cfg.image_lang
+        day_tie = (i18n.tie_note([i18n.weekday_acc(wd, lang) for wd in tied_days],
                                  day_votes, i18n.weekday_name(winner, lang), lang)
-            place_text = f"{note}\n\n{place_text}" if place_text else note
+                   if winner is not None and len(tied_days) > 1 else "")
+        place_text = _place_result(cfg, store, p, place, winner, day_tie)
+        if place_text is None and day_tie:   # no place poll: the lot still gets said
+            place_text = day_tie
         store.save_poll_result(p.chat_id, p.message_id, winner, announce, place_text)
         log.info("Closed poll msg_id=%s in chat %s (kind=%s, winner=%s)",
                  p.message_id, p.chat_id, p.kind, winner)

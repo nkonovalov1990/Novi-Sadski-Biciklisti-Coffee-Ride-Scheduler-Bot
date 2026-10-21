@@ -401,7 +401,7 @@ def _tie_run(d, place_picks):
 with tempfile.TemporaryDirectory() as d:
     out = _tie_run(d, [0, 1])                               # 1:1
     picked = out.split("📍 ")[1].split("\n")[0]
-    check("ничья двоих: монетка", "🪙" in out and "Ничья:" in out, out)
+    check("ничья двоих: монетка", "🪙" in out and "Подбросил монетку" in out, out)
     check("ничья двоих: выбранное место названо в приписке",
           out.rstrip().endswith(picked), out)
     check("ничья двоих: победитель из числа ничейных",
@@ -414,7 +414,7 @@ with tempfile.TemporaryDirectory() as d:
 with tempfile.TemporaryDirectory() as d:
     out = _tie_run(d, [0, 0, 1])                            # 2:1, ничьей нет
     check("без ничьей приписки нет",
-          "Ничья" not in out and "📍 Рибарско острво" in out, out)
+          "🪙" not in out and "🎲" not in out and "📍 Рибарско острво" in out, out)
 
 winners = set()
 for i in range(40):
@@ -438,7 +438,7 @@ def _day_tie_run(d, day_picks):
 with tempfile.TemporaryDirectory() as d:
     out = _day_tie_run(d, [0, 1])                          # вторник 1 : среда 1
     check("ничья по дню: монетка и приписка",
-          "🪙" in out and "Вторник" in out and "Среда" in out, out)
+          "🪙" in out and "за вторник и среду" in out.lower(), out)
     check("ничья по дню: объявленный день совпадает с жребием",
           out.split(" → ")[1].split("\n")[0].lower() in out.split("\n")[0].lower()
           or out.split(" → ")[1].split("\n")[0] in ("Вторник", "Среда"), out)
@@ -451,7 +451,7 @@ with tempfile.TemporaryDirectory() as d:
 with tempfile.TemporaryDirectory() as d:
     out = _day_tie_run(d, [0, 0, 1])                       # вторник 2 : среда 1
     check("без ничьей по дню приписки нет",
-          "Ничья" not in out and "во вторник" in out, out)
+          "🪙" not in out and "🎲" not in out and "во вторник" in out, out)
 
 days = set()
 for i in range(40):
