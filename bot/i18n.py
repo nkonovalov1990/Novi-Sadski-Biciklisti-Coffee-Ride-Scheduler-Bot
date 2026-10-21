@@ -81,6 +81,11 @@ def place_block(winner: str | None, tally: list[tuple[str, int]],
     return "\n".join(lines)
 
 
+def weekday_name(weekday: int, lang: str) -> str:
+    """As the poll spelled it, so the tie note matches what people voted on."""
+    return WEEKDAYS_FULL[lang_or_default(lang)][weekday]
+
+
 def coffee_place_header(weekday: int, lang: str) -> str:
     lang = lang_or_default(lang)
     return LABELS[lang]["place_header"].format(day=DAYS_ACC[lang][weekday])

@@ -190,27 +190,23 @@ def post_poll_only(cfg: Config, tg: TelegramClient, store: Store, now: datetime,
                        allow_adding_options=True, parent_message_id=day_msg)
 
 
-def pick_winner_weekday(options: list[dict], base: date) -> int | None:
+def pick_winner_weekday(options: list[dict]) -> tuple[int | None, list[int], int]:
     """From the poll's options pick the winning weekday (0..6).
 
-    Only options whose text is a day name count. Returns None if none are day
-    names or nobody voted. Ties are broken toward the nearest day on/after `base`.
+    Returns (winner, tied weekdays, their vote count). Only options whose text is
+    a day name count; the winner is None if none are day names or nobody voted.
+    A draw is settled by lot, and `tied` lets the caller say so — it keeps the
+    poll's own order, so the note lists the days as people saw them.
     """
-    candidates = []  # (votes, days_from_base, weekday)
-    for opt in options:
-        wd = i18n.name_to_weekday(opt.get("text", ""))
-        if wd is None:
-            continue
-        delta = (wd - base.weekday()) % 7
-        candidates.append((opt.get("voter_count", 0), delta, wd))
+    candidates = [(opt.get("voter_count", 0), wd) for opt in options
+                  if (wd := i18n.name_to_weekday(opt.get("text", ""))) is not None]
     if not candidates:
-        return None
-    top_votes = max(c[0] for c in candidates)
+        return None, [], 0
+    top_votes = max(votes for votes, _wd in candidates)
     if top_votes == 0:
-        return None
-    winners = [c for c in candidates if c[0] == top_votes]
-    winners.sort(key=lambda c: c[1])  # nearest day first
-    return winners[0][2]
+        return None, [], 0
+    tied = [wd for votes, wd in candidates if votes == top_votes]
+    return (random.choice(tied) if len(tied) > 1 else tied[0]), tied, top_votes
 
 
 def _counts(poll: dict) -> list[tuple[str, str, int]]:
@@ -421,14 +417,20 @@ def process_open_polls(cfg: Config, tg: TelegramClient, store: Store, now: datet
 
         announce = (cfg.coffee_enabled and may_announce
                     and candidates.get(p.chat_id) == p.message_id)
-        winner = (pick_winner_weekday(poll.get("options", []), p.created_at.date())
-                  if announce else None)
+        winner, tied_days, day_votes = (
+            pick_winner_weekday(poll.get("options", [])) if announce
+            else (None, [], 0))
         if winner is not None and _next_weekday(p.created_at.date(), winner) < now.date():
             # recovered too late: the day it would announce is already behind us
             log.warning("Poll %s in chat %s won a day that has passed; not "
                         "announcing", p.message_id, p.chat_id)
             winner, announce = None, False
         place_text = _place_result(cfg, store, p, place, winner)
+        if winner is not None and len(tied_days) > 1:
+            lang = cfg.image_lang
+            note = i18n.tie_note([i18n.weekday_name(wd, lang) for wd in tied_days],
+                                 day_votes, i18n.weekday_name(winner, lang), lang)
+            place_text = f"{note}\n\n{place_text}" if place_text else note
         store.save_poll_result(p.chat_id, p.message_id, winner, announce, place_text)
         log.info("Closed poll msg_id=%s in chat %s (kind=%s, winner=%s)",
                  p.message_id, p.chat_id, p.kind, winner)

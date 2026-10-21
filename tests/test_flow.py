@@ -25,6 +25,7 @@ with tempfile.TemporaryDirectory() as d:
     place_mid = [p for p in store.open_polls() if p.role == "place"][0].message_id
     vote(store, tg, day_mid, 11, [0])        # вторник
     vote(store, tg, day_mid, 12, [0, 1])
+    vote(store, tg, day_mid, 14, [0])        # вторник побеждает без ничьей
     vote(store, tg, day_mid, 13, [1])        # только среда
     vote(store, tg, place_mid, 11, [1])
     vote(store, tg, place_mid, 12, [1])
@@ -420,6 +421,43 @@ for i in range(40):
     with tempfile.TemporaryDirectory() as d:
         winners.add(_tie_run(d, [0, 1]).split("📍 ")[1].split("\n")[0])
 check("жребий действительно случайный", len(winners) == 2, str(winners))
+
+# ============================== ничья по дню ================================
+def _day_tie_run(d, day_picks):
+    cfg, tg, store = cfg_for(d), FakeTG(), Store(d)
+    app.do_post(cfg, tg, store, MON)
+    day = [p for p in store.open_polls() if p.role == "day"][0]
+    place = [p for p in store.open_polls() if p.role == "place"][0]
+    for voter, pick in enumerate(day_picks, start=11):
+        vote(store, tg, day.message_id, voter, [pick])
+        vote(store, tg, place.message_id, voter, [0])      # место единогласно
+    app.process_open_polls(cfg, tg, store, datetime(2026, 10, 5, 20, tzinfo=TZ))
+    return msgs(tg)[-1]
+
+
+with tempfile.TemporaryDirectory() as d:
+    out = _day_tie_run(d, [0, 1])                          # вторник 1 : среда 1
+    check("ничья по дню: монетка и приписка",
+          "🪙" in out and "Вторник" in out and "Среда" in out, out)
+    check("ничья по дню: объявленный день совпадает с жребием",
+          out.split(" → ")[1].split("\n")[0].lower() in out.split("\n")[0].lower()
+          or out.split(" → ")[1].split("\n")[0] in ("Вторник", "Среда"), out)
+    check("ничья по дню не мешает блоку места", "📍 Рибарско острво" in out, out)
+
+with tempfile.TemporaryDirectory() as d:
+    out = _day_tie_run(d, [0, 1, 2])                       # вт : ср : чт
+    check("ничья троих дней: кубик", "🎲" in out, out)
+
+with tempfile.TemporaryDirectory() as d:
+    out = _day_tie_run(d, [0, 0, 1])                       # вторник 2 : среда 1
+    check("без ничьей по дню приписки нет",
+          "Ничья" not in out and "во вторник" in out, out)
+
+days = set()
+for i in range(40):
+    with tempfile.TemporaryDirectory() as d:
+        days.add(_day_tie_run(d, [0, 1]).split("\n")[0])
+check("жребий по дню действительно случайный", len(days) == 2, str(days))
 
 # ============================== годовщина ===================================
 JUL25 = datetime(2026, 7, 25, 9, 0, tzinfo=TZ)   # суббота, первая годовщина
