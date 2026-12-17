@@ -44,7 +44,7 @@ running around the clock.
    | | Question | Options |
    |---|---|---|
    | **When** | *«Когда кафа?…»* (`POLL_QUESTION`) | fixed: **Вторник, Среда, Четверг, Пятница** (`POLL_OPTIONS`) |
-   | **Where** | *«Где кафа?…»* (`PLACE_QUESTION`) | **Рибарско острво**, **Футошки Парк**, **Дечје игралиште код Градске плаже «Штранд»**, **Официрска плажа**, **Шодрош**, **Лимански парк** (`PLACE_OPTIONS`) — and voters may **add their own** |
+   | **Where** | *«Где кафа?…»* (`PLACE_QUESTION`) | **Рибарско острво**, **Футошки Парк**, **Дечје игралиште код Градске плаже «Штранд»**, **Официрска плажа**, **Шодрош**, **Лимански парк**, **Нови парк код СПЕНСа** (`PLACE_OPTIONS`) — and voters may **add their own** |
 
    The "where" poll sets `allow_adding_options`, so anyone can append a place that wasn't on
    the list. The "when" poll does not — the four days are deliberate.
@@ -329,7 +329,7 @@ All via environment variables (see [`.env.example`](.env.example)):
 | `POLL_QUESTION` | *Когда кафа?…* | poll title |
 | `POLL_OPTIONS` | *Вторник, Среда, Четверг, Пятница* | comma-separated answer options |
 | `PLACE_QUESTION` | *Где кафа?…* | title of the location poll |
-| `PLACE_OPTIONS` | *Рибарско острво, Футошки Парк, Дечје игралиште…, Официрска плажа, Шодрош, Лимански парк* | comma-separated starting options; voters can add more |
+| `PLACE_OPTIONS` | *Рибарско острво, Футошки Парк, Дечје игралиште…, Официрска плажа, Шодрош, Лимански парк, Нови парк код СПЕНСа* | comma-separated starting options; voters can add more |
 | `ANTIKAFA_OPTIONS` | *Да* | answers to the «Антикафа в субботу» poll; voters can add more |
 | `ANTIKAFA_PLACE_QUESTION` | *Где антикафа?* | title of the antikafa location poll |
 | `ANTIKAFA_PLACE_OPTIONS` | *Официрска плажа, Шодрош* | its starting options; voters can add more |

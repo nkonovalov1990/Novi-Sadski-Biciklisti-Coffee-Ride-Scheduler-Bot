@@ -276,9 +276,9 @@ with tempfile.TemporaryDirectory() as d:
     check("антикафа: итог откреплён после субботы",
           result_id in tg.unpinned, str(tg.unpinned))
 
-check("кафа: шесть вариантов места",
-      app.DEFAULT_PLACE_OPTIONS[-3:] == ["Официрска плажа", "Шодрош", "Лимански парк"]
-      and len(app.DEFAULT_PLACE_OPTIONS) == 6, str(app.DEFAULT_PLACE_OPTIONS))
+check("кафа: семь вариантов места",
+      app.DEFAULT_PLACE_OPTIONS[-3:] == ["Шодрош", "Лимански парк", "Нови парк код СПЕНСа"]
+      and len(app.DEFAULT_PLACE_OPTIONS) == 7, str(app.DEFAULT_PLACE_OPTIONS))
 
 # ======================= устойчивость закреплений ===========================
 with tempfile.TemporaryDirectory() as d:
