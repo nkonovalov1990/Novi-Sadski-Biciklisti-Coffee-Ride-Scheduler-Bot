@@ -89,15 +89,23 @@ def do_post(cfg: Config, tg: TelegramClient, store: Store, now: datetime,
     resumes at the missing step instead of repeating the whole sequence. The
     residual window is one send: if the process dies after Telegram accepted a
     message but before the stage is written, that message is sent twice.
+
+    The forecast is fetched only for its own step, and a weather outage does not
+    hold back the polls: they are the point of the week, and the catch-up only
+    lasts until the end of the posting day.
     """
     target = chat_id or cfg.chat_id
-    log.info("Fetching forecast for %s -> chat %s", cfg.city_name, target)
-    days = fetch_forecast(cfg.latitude, cfg.longitude, cfg.timezone)
-    if not days:
-        raise RuntimeError("Open-Meteo returned no forecast days")
-
     if stage == "claimed":
-        _send_forecast(cfg, tg, days, target)
+        log.info("Fetching forecast for %s -> chat %s", cfg.city_name, target)
+        try:
+            days = fetch_forecast(cfg.latitude, cfg.longitude, cfg.timezone)
+        except Exception as e:
+            log.error("Forecast unavailable (%s) — posting the polls without it", e)
+            days = []
+        if days:
+            _send_forecast(cfg, tg, days, target)
+        else:
+            log.error("No forecast this week — posting the polls without it")
         if week_key:
             store.set_post_stage(week_key, "forecast")
         stage = "forecast"
@@ -698,8 +706,8 @@ def _antikafa_yes_ids(cfg: Config, store: Store, day_poll) -> set[str]:
 
 def post_antikafa(cfg: Config, tg: TelegramClient, store: Store, now: datetime,
                   weekday: int, chat_id: int | str | None = None) -> None:
-    """Post an antikafa set: the «Антикафа в субботу» poll (pinned, loudly), the
-    location poll, then that evening's hourly forecast.
+    """Post an antikafa set: that evening's hourly forecast, the «Антикафа в
+    субботу» poll (pinned, loudly), then the location poll.
 
     The forecast is best effort — the polls are the point of the command, and
     re-running it to recover a failed table would duplicate them.
@@ -919,7 +927,7 @@ def run_close_due(cfg: Config) -> None:
     process_open_polls(cfg, tg, store, now, force=True)
 
 
-# --- always-on worker: handles commands AND the weekly schedule in one process ---
+# --- chat commands ---
 
 _COMMANDS = [
     ("weather", "Forecast text only (no poll)"),
@@ -957,65 +965,6 @@ _HELP = (
     "/chatid — показать id этого чата\n"
     "/ping — проверка связи"
 )
-
-
-def run_serve(cfg: Config) -> None:
-    """Run the bot as a long-lived service: respond to commands in chat AND
-    perform the weekly post + 24h poll close on schedule — all in one process.
-
-    Commands post into the chat they came from, so a test group stays isolated
-    from the production chat (TELEGRAM_CHAT_ID).
-    """
-    tz = ZoneInfo(cfg.timezone)
-    tg = TelegramClient(cfg.bot_token, cfg.chat_id)
-    store = Store(cfg.data_dir)
-    try:
-        tg.set_my_commands(_COMMANDS)
-    except Exception as e:
-        log.warning("setMyCommands failed: %s", e)
-
-    bot_username = resolve_bot_username(tg)
-
-    if cfg.admin_user_ids:
-        log.info("Command access restricted to user ids: %s", cfg.admin_user_ids)
-    else:
-        log.info("ADMIN_USER_IDS not set — commands allowed for group admins only")
-
-    log.info("Bot is up. Listening for commands + watching schedule "
-             "(post weekday=%d hour=%d %s)…", cfg.post_weekday, cfg.post_hour, cfg.timezone)
-    offset: int | None = None
-    last_hour = None
-    while True:
-        try:
-            updates = tg.get_updates(offset, timeout=30)
-        except Exception as e:
-            # Don't skip the scheduled pass below: with a persistent polling
-            # failure (e.g. 409 from a second bot instance) the weekly post and
-            # poll closing must still run — sending APIs may well be fine.
-            log.warning("getUpdates error: %s", e)
-            updates = []
-            time.sleep(3)
-        for upd in updates:
-            offset = upd["update_id"] + 1
-            try:
-                _handle_update(cfg, tg, store, tz, upd, bot_username)
-            except Exception:
-                # one bad update must never take the whole service down
-                log.exception("Update %s failed", upd.get("update_id"))
-
-        # run the scheduled pass at most once per hour (also once right at startup)
-        now = datetime.now(tz)
-        hour = now.replace(minute=0, second=0, microsecond=0)
-        if hour != last_hour:
-            last_hour = hour
-            try:
-                scheduled_pass(cfg, tg, store, now)
-            except Exception:
-                log.exception("Scheduled pass failed")
-
-
-# Backwards-compatible alias for the old command name.
-run_listen = run_serve
 
 
 # chat_id -> (fetched_at_monotonic, admin user ids); refreshed every 10 minutes

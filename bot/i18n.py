@@ -289,7 +289,7 @@ def years_old(n: int, lang: str) -> str:
 
 
 def tie_note(tied: list[str], votes: int, winner: str, lang: str) -> str:
-    """«Ничья: A и B — по 3 голоса. Подбросил монетку → A»
+    """«За A и B — по 3 голоса. Подбросил монетку → A»
 
     A coin for two places, a die for more. Names come from poll options anyone
     can write, so they are escaped like the rest of the announcement.

@@ -4,12 +4,10 @@ Commands:
   tick        ONE scheduled run, then exit: drain the queued Telegram updates,
               apply them (votes, commands), run the schedule, and stop.
               This is the production mode — Railway cron starts it every 5 min.
-  serve       The same work in a long-lived process that never exits. Kept for
-              local diagnostics; production must not depend on it.
   post        Post the forecast + both polls right now to TELEGRAM_CHAT_ID (CLI).
   close-due   Close polls past their window now (without posting).
-  preview     Preview without Telegram: --text / --table print to stdout, no
-              flag renders the legacy PNG. Add --sample for offline data.
+  preview     Print the forecast without Telegram: the text view, or the rich
+              table with --table. Add --sample for offline data.
 """
 from __future__ import annotations
 
@@ -48,13 +46,11 @@ def main(argv: list[str]) -> int:
     if cmd == "preview":
         return _preview(argv[1:])
 
-    from .app import run_close_due, run_post_now, run_serve, run_tick
+    from .app import run_close_due, run_post_now, run_tick
     from .config import Config
 
     cfg = Config.from_env()
-    if cmd in ("serve", "listen"):
-        run_serve(cfg)
-    elif cmd == "tick":
+    if cmd == "tick":
         return run_tick(cfg) or 0
     elif cmd == "post":
         run_post_now(cfg)
@@ -67,13 +63,9 @@ def main(argv: list[str]) -> int:
 
 
 def _preview(args: list[str]) -> int:
-    """Preview the forecast without Telegram.
-
-    Default renders the PNG image to disk. With --text or --table, prints the
-    text/markdown message to stdout instead. Add --sample to use offline data.
-    """
+    """Print the forecast without Telegram: the text view by default, the rich
+    table with --table. Add --sample to use offline data."""
     lang = os.environ.get("IMAGE_LANG", "ru")
-    city = os.environ.get("CITY_NAME", "Novi Sad")
 
     if "--sample" in args:
         from .sample import sample_days
@@ -86,18 +78,12 @@ def _preview(args: list[str]) -> int:
             os.environ.get("TIMEZONE", "Europe/Belgrade"),
         )
 
-    if "--text" in args:
-        from .text_render import render_morning_text
-        print(render_morning_text(days, lang))
-    elif "--table" in args:
+    if "--table" in args:
         from .text_render import render_morning_rich_html
         print(render_morning_rich_html(days, lang))
-    else:
-        from .render import render_forecast
-        out = "forecast_preview.png"
-        with open(out, "wb") as fh:
-            fh.write(render_forecast(days, city, lang))
-        print(f"Wrote {out} ({len(days)} days, lang={lang})")
+    else:   # --text is the default; the flag is still accepted
+        from .text_render import render_morning_text
+        print(render_morning_text(days, lang))
     return 0
 
 

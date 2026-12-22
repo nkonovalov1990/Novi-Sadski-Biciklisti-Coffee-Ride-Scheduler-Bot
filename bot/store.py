@@ -434,20 +434,6 @@ class Store:
             )
             c.commit()
 
-    def latest_poll(self, chat_id: int) -> tuple[int, datetime, int, int] | None:
-        """Most recent *day* poll for a chat: (message_id, created_at, closed,
-        cancelled). Place polls are never the handle for cancelling a week."""
-        with closing(self._conn()) as c:
-            row = c.execute(
-                "SELECT message_id, created_at, closed, cancelled FROM polls "
-                "WHERE chat_id = ? AND role = 'day' ORDER BY created_at DESC LIMIT 1",
-                (chat_id,),
-            ).fetchone()
-        if not row:
-            return None
-        mid, ts, closed, cancelled = row
-        return mid, datetime.fromisoformat(ts), closed, cancelled
-
     def mark_poll_cancelled(self, chat_id: int, message_id: int) -> None:
         with closing(self._conn()) as c:
             c.execute(

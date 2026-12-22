@@ -30,9 +30,9 @@ def main(ctx=None):
         "Novi-Sadski-Biciklisti-Coffee-Ride-Scheduler-Bot",
         source=github(
             "nkonovalov1990/Novi-Sadski-Biciklisti-Coffee-Ride-Scheduler-Bot",
-            checkSuites=False,
+            # wait for the GitHub Actions test run; a red build is not deployed
+            checkSuites=True,
         ),
-        # nixpacks.toml installs the DejaVu fonts the legacy image renderer needs
         build={"builder": "NIXPACKS"},
         deploy={
             "startCommand": "python -m bot tick",
@@ -53,6 +53,7 @@ def main(ctx=None):
             "IMAGE_LANG": preserve(),
             "LATITUDE": preserve(),
             "LONGITUDE": preserve(),
+            # not read by the code; kept so applying this file does not delete it
             "POLL_LANG": preserve(),
             "POLL_OPEN_HOURS": preserve(),
             "POLL_QUESTION": preserve(),

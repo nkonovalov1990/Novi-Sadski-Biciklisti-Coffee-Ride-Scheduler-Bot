@@ -163,6 +163,11 @@ def apply_pending(cfg: Config, tg: TelegramClient, store: Store, tz,
                 log.exception("Update %s failed", update_id)
             store.set_update_state(update_id, "done")
             applied += 1
+            if kind == "command":
+                # the command may have pulled in and applied newer ballots via
+                # sync; replaying the rest of this stale batch would overwrite
+                # them with older ones, so re-read the queue instead
+                break
     if applied:
         log.info("Applied %d update(s)", applied)
     return applied

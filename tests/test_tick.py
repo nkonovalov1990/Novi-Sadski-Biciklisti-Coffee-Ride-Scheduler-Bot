@@ -1,4 +1,4 @@
-"""The hourly-run architecture: the update queue, leases, the 08:00 recovery
+"""The scheduled-run architecture: the update queue, leases, the 08:00 recovery
 window, result recovery, whole-week cancellation and command authorisation.
 
 Everything runs against a fake Telegram and temporary SQLite databases.
@@ -513,6 +513,80 @@ with tempfile.TemporaryDirectory() as d:
     run_once(cfg, tg, store, MON + timedelta(hours=1))
     check("обычные команды тоже доступны через tick", "pong ✅" in msgs(tg),
           str(msgs(tg)))
+
+# ============ команда с досинхронизацией не откатывает свежие голоса ==========
+class LateVoteTG(QueueTG):
+    """While a poll is being closed, somebody changes their vote elsewhere."""
+    late = None
+
+    def stop_poll(self, message_id, chat_id=None):
+        if self.late is not None:
+            self.enqueue(self.late)
+            self.late = None
+        return super().stop_poll(message_id, chat_id)
+
+
+with tempfile.TemporaryDirectory() as d:
+    cfg, store = cfg_for(d, admin_user_ids=[11]), Store(d)
+    tg = LateVoteTG()
+    app.do_post(cfg, tg, store, MON)
+    app.post_antikafa(cfg, tg, store, MON, app.SATURDAY)
+    _anti_day, anti_place = antikafa_set(store)
+    ap = tg.polls[anti_place.message_id]
+    tg.enqueue(command(-100, "/closepoll"))
+    tg.enqueue(answer(ap["poll_id"], 7, [ap["options"][0][0]]))     # первый выбор
+    tg.late = answer(ap["poll_id"], 7, [ap["options"][1][0]])       # передумал
+    run_once(cfg, tg, store, datetime(2026, 10, 6, 7, tzinfo=TZ))
+    held = store.votes_for(ap["poll_id"]).get("7")
+    check("досинхронизация внутри команды не откатывает свежий голос",
+          held == [ap["options"][1][0]], str(held))
+
+# ====================== прогноз не держит опросы ============================
+with tempfile.TemporaryDirectory() as d:
+    cfg, tg, store = cfg_for(d), QueueTG(), Store(d)
+    real = app.fetch_forecast
+
+    def down(*a, **k):
+        raise ConnectionError("open-meteo down")
+    app.fetch_forecast = down
+    try:
+        run_once(cfg, tg, store, MON)
+    finally:
+        app.fetch_forecast = real
+    kinds = [k for k, _c, _p in tg.sent]
+    check("без прогноза опросы всё равно публикуются",
+          kinds.count("poll") == 2 and "rich" not in kinds
+          and store.post_stage(MON.strftime("%G-W%V")) == "done", str(kinds))
+
+with tempfile.TemporaryDirectory() as d:
+    cfg, tg, store = cfg_for(d), QueueTG(), Store(d)
+    wk = MON.strftime("%G-W%V")
+    store.claim_post(wk, MON)
+    store.set_post_stage(wk, "forecast")        # прогноз уже ушёл до сбоя
+    fetched = []
+    real = app.fetch_forecast
+    app.fetch_forecast = lambda *a, **k: fetched.append(1) or []
+    try:
+        run_once(cfg, tg, store, MON + timedelta(minutes=5))
+    finally:
+        app.fetch_forecast = real
+    check("продолжение после прогноза не запрашивает погоду заново",
+          not fetched and [k for k, _c, _p in tg.sent].count("poll") == 2,
+          f"fetched={fetched} sent={[k for k, _c, _p in tg.sent]}")
+
+# ========================= бота удалили из чата =============================
+with tempfile.TemporaryDirectory() as d:
+    cfg, store = cfg_for(d), Store(d)
+    tg = QueueTG()
+    app.do_post(cfg, tg, store, MON)
+
+    def kicked(message_id, chat_id=None):
+        raise TelegramError("kicked", 403, "Forbidden: bot was kicked")
+    tg.stop_poll = kicked
+    run_once(cfg, tg, store, datetime(2026, 10, 6, 7, tzinfo=TZ))
+    check("403 закрывает опрос навсегда, а не повторяется каждые 5 минут",
+          not [p for p in store.open_polls() if p.role in ("day", "place")],
+          str(store.open_polls()))
 
 # ============================== миграция ====================================
 with tempfile.TemporaryDirectory() as d:

@@ -22,8 +22,9 @@ class TelegramError(RuntimeError):
     @property
     def is_permanent(self) -> bool:
         """A 400 means Telegram understood the request and refused it — the poll is
-        already closed, or the message is gone. Retrying cannot change that."""
-        return self.error_code == 400
+        already closed, or the message is gone. A 403 means the bot was removed
+        from the chat. Retrying cannot change either."""
+        return self.error_code in (400, 403)
 
 
 class TelegramClient:
@@ -53,15 +54,6 @@ class TelegramClient:
             raise TelegramError(f"{method} failed: {data}",
                                 data.get("error_code"), data.get("description"))
         return data["result"]
-
-    def send_photo(self, image: bytes, caption: str | None = None,
-                   chat_id: str | int | None = None) -> dict:
-        files = {"photo": ("forecast.png", image, "image/png")}
-        data = {"chat_id": chat_id or self.chat_id}
-        if caption:
-            data["caption"] = caption
-            data["parse_mode"] = "HTML"
-        return self._post("sendPhoto", data=data, files=files)
 
     def send_poll(self, question: str, options: list[str],
                   allows_multiple_answers: bool = True,

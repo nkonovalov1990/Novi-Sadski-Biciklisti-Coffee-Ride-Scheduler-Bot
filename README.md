@@ -70,10 +70,11 @@ running around the clock.
      **end of the day the coffee actually happens** — pinned on Monday evening, unpinned once
      Tuesday is over — so it is still at the top of the chat on the morning of the ride. The
      scheduled run does the unpinning.
-   - The **winning day** comes from Telegram's own vote counts. **Ties** go to the **nearest** day.
+   - The **winning day** comes from Telegram's own vote counts. A **tie** is settled by lot — a
+     coin for two days, a die for three or more — and the message says so.
    - The **place** is counted **only among the people who voted for the winning day** — whoever
-     picked Wednesday has no say in where the Tuesday ride goes. Ties go to whichever place
-     appears first in the poll.
+     picked Wednesday has no say in where the Tuesday ride goes. A tie between places is settled
+     by lot the same way, and announced.
    - If nobody in that group voted on a place, the message says *«Место не выбрали»* instead.
    - If **nobody voted at all**, nothing is posted (both polls are still closed).
    - Disable with `COFFEE_ENABLED=false` — then the polls just auto-close after
@@ -191,8 +192,7 @@ it any time via the `POST_WEEKDAY` / `POST_HOUR` env vars.
 > Telegram for updates — BotFather just registers the bot, it doesn't run your logic. Instead
 > of keeping that backend up 24/7, the bot lets Telegram hold the updates and collects them in
 > one short batch every 5 minutes; that is what the ~24-hour retention makes safe. The cost is the
-> reply delay above. `python -m bot serve` still exists, but only for **local diagnostics**
-> (see [Local development](#local-development)); production must not depend on it.
+> reply delay above.
 
 ---
 
@@ -216,7 +216,7 @@ it any time via the `POST_WEEKDAY` / `POST_HOUR` env vars.
 3. Deployment settings live in [`.railway/railway.py`](.railway/railway.py) as
    **Infrastructure as Code**: start `python -m bot tick`, cron schedule `*/5 * * * *`, restart
    policy `NEVER` (a cron job that exits successfully must not be restarted into a loop),
-   builder `NIXPACKS` (so `nixpacks.toml` installs the DejaVu fonts), and the volume at
+   builder `NIXPACKS`, and the volume at
    `/data`. The service therefore runs every 5 minutes and exits; it does not stay up between
    runs.
 
@@ -322,7 +322,7 @@ All via environment variables (see [`.env.example`](.env.example)):
 | `TELEGRAM_BOT_TOKEN` | — | **required**, from BotFather |
 | `TELEGRAM_CHAT_ID` | — | **required**, target group id |
 | `LATITUDE` / `LONGITUDE` | `45.2671` / `19.8335` | location (Novi Sad) |
-| `CITY_NAME` | `Novi Sad` | shown in the image title |
+| `CITY_NAME` | `Novi Sad` | used in the logs only |
 | `TIMEZONE` | `Europe/Belgrade` | schedule + forecast timezone |
 | `POST_WEEKDAY` | `0` (Mon) | 0=Mon … 6=Sun |
 | `POST_HOUR` | `9` | hour of day, 0–23 |
@@ -390,13 +390,11 @@ long hyphenated name can't autocomplete — `/cancel` is the menu entry.
 
 ```bash
 python -m bot tick        # one bounded run: updates + schedule, then exit (Railway cron uses this)
-python -m bot serve       # local diagnostics only — not required, and not used, in production
 python -m bot post        # force a post into TELEGRAM_CHAT_ID now
 python -m bot close-due   # close any polls past POLL_OPEN_HOURS now
-python -m bot preview --text    # print the text forecast message to stdout
+python -m bot preview           # print the text forecast message to stdout (same as --text)
 python -m bot preview --table   # print the rich-message <table> HTML to stdout
-python -m bot preview           # render the (legacy) PNG image to forecast_preview.png
-python -m bot preview --sample  # any of the above with built-in data (no network)
+python -m bot preview --sample  # either of the above with built-in data (no network)
 ```
 
 ## Tests
@@ -413,6 +411,10 @@ the update queue and its offset, leases, the 08:00 recovery window, recovering a
 result from stored counts, cancelling a whole week, command authorisation and
 migrating an old database.
 
+GitHub Actions runs the same suite on every push and pull request
+([`.github/workflows/tests.yml`](.github/workflows/tests.yml)), and Railway waits for it
+(`checkSuites=True` in `.railway/railway.py`): a red build is not deployed.
+
 What they do **not** cover: they exercise this code against a fake, not against
 Telegram or Railway. Anything that depends on the live service — the volume, the
 cron schedule, whether Telegram accepts a particular request — has to be checked
@@ -426,10 +428,11 @@ there.
 python -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
 cp .env.example .env        # fill in token (chat id optional for command testing)
-python -m bot preview --sample --text   # see the message without any secrets
-python -m bot serve                     # run the bot, then send /weather in your test chat
+python -m bot preview --sample   # see the message without any secrets
+python -m bot tick               # one run: answers commands queued in your test chat, then exits
 ```
 
-Run `serve` locally and the bot will answer your commands in Telegram while your laptop is on —
-good for a quick test before deploying. It is a diagnostic aid only: production runs the scheduled
-`tick` on Railway, and nothing there depends on `serve`.
+> **Use a separate test bot for anything that talks to Telegram.** Telegram hands each update
+> to whoever asks first. A local `tick`, `post` or `close-due` run with the production token
+> takes the queued votes and commands into your laptop's database, and the production run on
+> Railway never sees them — the place tally then silently misses those votes.
