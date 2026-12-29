@@ -24,7 +24,7 @@ import zlib
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
-from . import app
+from . import app, calendar_feed
 from .config import Config
 from .store import Store
 from .telegram_api import TelegramClient
@@ -213,6 +213,7 @@ def run_tick(cfg: Config) -> int:
             return 0
 
         app.scheduled_pass(cfg, tg, store, datetime.now(tz), owner=owner, sync=sync)
+        calendar_feed.publish(store, tz, cfg.image_lang)
         store.prune_updates(datetime.now(tz) - KEEP_UPDATES)
     finally:
         store.release_lease(RUN_LEASE, owner)

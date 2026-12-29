@@ -48,6 +48,8 @@ def main(ctx=None):
         # written into this file
         env={
             "ADMIN_USER_IDS": preserve(),
+            "CALENDAR_REPO": preserve(),
+            "CALENDAR_TOKEN": preserve(),
             "CITY_NAME": preserve(),
             "DATA_DIR": preserve(),
             "IMAGE_LANG": preserve(),

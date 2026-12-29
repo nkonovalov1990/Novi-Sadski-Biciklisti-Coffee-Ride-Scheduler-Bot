@@ -9,7 +9,7 @@ import subprocess
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-MODULES = ["test_flow", "test_tick"]
+MODULES = ["test_flow", "test_tick", "test_calendar"]
 
 
 def main() -> int:

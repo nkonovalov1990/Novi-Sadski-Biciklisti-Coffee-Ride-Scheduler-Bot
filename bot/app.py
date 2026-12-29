@@ -8,7 +8,7 @@ import time
 from datetime import date, datetime, time as clock, timedelta
 from zoneinfo import ZoneInfo
 
-from . import i18n
+from . import calendar_feed, i18n
 from .config import Config
 from .store import Store
 from .telegram_api import TelegramClient, TelegramError
@@ -509,6 +509,7 @@ def _flush_announcements(cfg: Config, tg: TelegramClient, store: Store,
             # rendered when the polls were closed, so a retry can never disagree
             # with the attempt that failed
             text = f"{text}\n{place_text}"
+        text += calendar_feed.link_line(cfg.image_lang)
         try:
             sent = tg.send_message(text, chat_id=chat_id)
         except TelegramError as e:

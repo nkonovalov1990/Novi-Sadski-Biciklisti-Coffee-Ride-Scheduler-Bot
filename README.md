@@ -313,6 +313,33 @@ silent, so leaving «Кофе во вторник» pinned all Tuesday would be 
 
 ---
 
+## The calendar
+
+People can subscribe to a public calendar on a phone or a computer. Every announced weekly
+coffee becomes an event, 09:00–11:00 on the winning day, with the winning place as its
+location. `/cancel` removes the event. Test polls and the antikafa are not included.
+
+The bot has no web server, so it uploads `coffee.ics` to the **`gh-pages` branch** of this
+repository, served by GitHub Pages. Railway deploys only `main`, so an upload does not
+redeploy the bot. The repository has to stay public for Pages to work on a free plan. The upload happens at the end of a run and only
+when the feed changed; a failure is logged and retried on the next run. The result message
+links to the subscription page.
+
+Setup:
+
+1. Create a `gh-pages` branch with [`docs/calendar/index.html`](docs/calendar/index.html) in
+   its root and enable Pages for it. Later edits to the page have to be copied there by hand.
+2. Create a fine-grained GitHub token limited to this repository, permission
+   *Contents: Read and write*. It can also change `main`, and therefore the deployed bot, so
+   keep it only in Railway. When it expires, the log says «Calendar upload failed».
+3. Set `CALENDAR_REPO` and `CALENDAR_TOKEN` in Railway.
+
+Subscribers' apps decide how often to re-read the file. Google Calendar can take a day, so a
+Tuesday coffee announced on Monday evening may reach it late; the chat stays the primary source.
+Everything in the feed is public, including place names added by voters.
+
+---
+
 ## Configuration
 
 All via environment variables (see [`.env.example`](.env.example)):
@@ -339,6 +366,8 @@ All via environment variables (see [`.env.example`](.env.example)):
 | `IMAGE_LANG` | `ru` | forecast language: weekdays, units, labels (`ru`/`en`/`sr`) |
 | `DATA_DIR` | `./data` | where the SQLite state file lives (use `/data` on Railway, **with a Volume mounted there**) |
 | `TICK_BUDGET_SECONDS` | `120` | wall-clock budget for one run; when spent, the run saves its progress and exits rather than holding the container. Keep it well under the 5-minute interval — Railway skips a scheduled run while the previous one is still going |
+| `CALENDAR_REPO` | *(empty)* | `owner/name` of the public repo whose `gh-pages` branch serves the [calendar](#the-calendar); empty = no calendar |
+| `CALENDAR_TOKEN` | *(empty)* | GitHub token that may write to that repo only |
 | `ADMIN_USER_IDS` | *(empty)* | user IDs allowed to run commands; empty = group admins (dynamic) |
 
 ---
@@ -405,11 +434,11 @@ python tests/run_all.py
 
 No pytest and no network. Every test builds a temporary SQLite file and a fake
 Telegram client, so nothing reaches a real chat and no real database is touched.
-Two suites: `tests/test_flow.py` covers the weekly coffee pair, the antikafa set,
+Three suites: `tests/test_flow.py` covers the weekly coffee pair, the antikafa set,
 pinning and the renderers; `tests/test_tick.py` covers the scheduled-run architecture —
 the update queue and its offset, leases, the 08:00 recovery window, recovering a
 result from stored counts, cancelling a whole week, command authorisation and
-migrating an old database.
+migrating an old database; `tests/test_calendar.py` covers the calendar feed.
 
 GitHub Actions runs the same suite on every push and pull request
 ([`.github/workflows/tests.yml`](.github/workflows/tests.yml)), and Railway waits for it

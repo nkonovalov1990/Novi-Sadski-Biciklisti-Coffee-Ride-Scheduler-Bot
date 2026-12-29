@@ -389,6 +389,18 @@ class Store:
             ).fetchall()
         return [(int(c_), int(r), int(m)) for c_, r, m in rows]
 
+    def announced_coffees(self) -> list[tuple[int, date, str | None, datetime]]:
+        """(message_id, day, place_text, created_at) of every weekly coffee whose
+        result reached the chat and was not cancelled, oldest first."""
+        with closing(self._conn()) as c:
+            rows = c.execute(
+                "SELECT message_id, target_date, place_text, created_at FROM polls "
+                "WHERE role = 'day' AND kind = 'scheduled' AND cancelled = 0 "
+                "AND result_message_id IS NOT NULL AND target_date IS NOT NULL "
+                "ORDER BY target_date, message_id").fetchall()
+        return [(int(m), date.fromisoformat(t), pt, datetime.fromisoformat(ts))
+                for m, t, pt, ts in rows]
+
     def queue_unpin(self, chat_id: int, message_id: int) -> None:
         with closing(self._conn()) as c:
             c.execute("INSERT OR REPLACE INTO pending_unpins (chat_id, message_id) "

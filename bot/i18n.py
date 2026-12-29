@@ -83,6 +83,15 @@ def place_block(winner: str | None, tally: list[tuple[str, int]],
     return "\n".join(lines)
 
 
+def place_from_block(text: str | None, lang: str) -> str | None:
+    """The winning place back out of a stored place_block(), or None."""
+    first = (text or "").split("\n", 1)[0]
+    none = LABELS[lang_or_default(lang)]["place_none"]
+    if not first.startswith("📍 ") or first == f"📍 {none}":
+        return None
+    return html.unescape(first[2:])
+
+
 def weekday_name(weekday: int, lang: str) -> str:
     """As the poll spelled it, so the tie note matches what people voted on."""
     return WEEKDAYS_FULL[lang_or_default(lang)][weekday]
@@ -143,6 +152,7 @@ DAYPARTS = {
 
 LABELS = {
     "en": {
+        "calendar_link": "Add to your calendar",
         "title": "Weather in {city} — 7 days",
         "morning_note": "Morning forecast",
         "temp": "Temperature, °C",
@@ -180,6 +190,7 @@ LABELS = {
         ),
     },
     "ru": {
+        "calendar_link": "Добавить в свой календарь",
         "title": "Погода в {city} на 7 дней",
         "morning_note": "Погода в утренние часы с 9:00 до 11:00",
         "temp": "Температура, °C",
@@ -217,6 +228,7 @@ LABELS = {
         ),
     },
     "sr": {
+        "calendar_link": "Dodaj u svoj kalendar",
         "title": "Vreme u {city} — 7 dana",
         "morning_note": "Jutarnja prognoza",
         "temp": "Temperatura, °C",
