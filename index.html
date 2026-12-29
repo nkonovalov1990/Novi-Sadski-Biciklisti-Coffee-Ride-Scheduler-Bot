@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Календарь кафы — Novi Sadski Biciklisti</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { font: 18px/1.5 system-ui, sans-serif; max-width: 32rem; margin: 0 auto; padding: 2rem 1.25rem; }
+  h1 { font-size: 1.6rem; line-height: 1.2; }
+  h2 { font-size: 1.1rem; margin: 2rem 0 .5rem; }
+  p { margin: .5rem 0; }
+  a.button { display: block; padding: .8rem 1rem; border-radius: .6rem; background: #1f6f43; color: #fff; text-align: center; text-decoration: none; }
+  input { width: 100%; box-sizing: border-box; font: inherit; font-size: 1rem; padding: .6rem; }
+</style>
+</head>
+<body>
+<h1>☕ Календарь кафы</h1>
+<p>Подпишитесь один раз, и день и место кафы будут появляться в вашем календаре после опроса.</p>
+
+<h2>iPhone, iPad, Mac</h2>
+<a class="button" id="apple">Добавить в Календарь Apple</a>
+
+<h2>Google Calendar и Android</h2>
+<a class="button" id="google">Добавить в Google Calendar</a>
+<p>Откройте эту страницу на компьютере: в приложении на телефоне подписаться нельзя. После этого календарь появится и на телефоне.</p>
+
+<h2>Outlook</h2>
+<a class="button" id="outlook">Добавить в Outlook</a>
+
+<h2><label for="link">Другой календарь: добавьте по ссылке</label></h2>
+<input id="link" readonly>
+
+<p>Google обновляет такие календари редко, иногда раз в сутки. Если кафа уже завтра, смотрите итог опроса в чате.</p>
+
+<script>
+  const https = new URL("coffee.ics", location.href).href;
+  const webcal = https.replace(/^https?:/, "webcal:");
+  document.getElementById("apple").href = webcal;
+  document.getElementById("google").href =
+    "https://calendar.google.com/calendar/render?cid=" + encodeURIComponent(webcal);
+  document.getElementById("outlook").href =
+    "https://outlook.live.com/calendar/0/addfromweb?url=" + encodeURIComponent(https) +
+    "&name=" + encodeURIComponent("Novi Sadski Biciklisti");
+  const link = document.getElementById("link");
+  link.value = https;
+  link.onfocus = () => link.select();
+</script>
+</body>
+</html>
